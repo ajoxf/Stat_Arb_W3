@@ -8164,3 +8164,41 @@ def test_a_trade_carries_the_traders_note_and_saves_it(page):
     page.evaluate("""() => { window.fetch = window.__realFetch;
         const s = window.MT5Trader.state; s.analysis = null; s.open = [];
         window.MT5Trader.render(); }""")
+
+
+def test_the_positions_tab_says_how_long_each_position_has_been_open(page):
+    """'In position': how long since the entry, on the engine's clock -
+    2h 14m here. The control: a position with no entry time is a dash,
+    never 0m."""
+    open_ladder(page)
+    publisher = page.paths['publisher']
+    try:
+        publisher.positions = [_open_position(
+            opened_at=time.time() - (2 * 3600 + 14 * 60 + 5))]
+        publisher.publish()
+        page.wait_for_function(
+            "() => (window.MT5Trader.state.snapshot.pairs['XAUUSD_|GC1226']"
+            ".positions || []).length === 1", timeout=WAIT)
+        page.evaluate("""() => { const s = window.MT5Trader.state;
+            s.open = ['monitor:']; s.monitorTab = 'positions';
+            window.MT5Trader.render(); }""")
+        page.wait_for_selector('.monitor tr[data-position="PX"]',
+                               timeout=WAIT)
+        assert 'In position' in page.text_content('.monitor thead')
+        cell = page.text_content(
+            '.monitor tr[data-position="PX"] td.in-position')
+        assert cell == '2h 14m', cell
+        publisher.positions = [_open_position(opened_at=None)]   # CONTROL
+        publisher.publish()
+        page.wait_for_function(
+            "() => ((window.MT5Trader.state.snapshot.pairs['XAUUSD_|GC1226']"
+            ".positions || [{}])[0] || {}).opened_at === null", timeout=WAIT)
+        page.evaluate("() => window.MT5Trader.render()")
+        cell = page.text_content(
+            '.monitor tr[data-position="PX"] td.in-position')
+        assert '0m' not in cell and cell.strip() in ('—', '-')
+    finally:
+        publisher.positions = None
+        publisher.publish()
+        page.evaluate("""() => { const s = window.MT5Trader.state;
+            s.open = []; window.MT5Trader.render(); }""")
