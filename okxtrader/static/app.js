@@ -6996,8 +6996,23 @@
             pct_notional: have && notional ? pnl / notional * 100 : null};
   }
 
+  function inPosition(position) {
+    /* How long a position has been open: "7m 50s", "2h 14m", "1d 3h".
+     * On the engine's clock where the snapshot carries it. */
+    var opened = Number(position.opened_at);
+    if (!opened) { return DASH; }
+    var now = (state.snapshot && state.snapshot.at) || Date.now() / 1000;
+    var sec = Math.max(0, Math.floor(now - opened));
+    var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600),
+      m = Math.floor(sec % 3600 / 60), s = sec % 60;
+    if (d) { return d + 'd ' + h + 'h'; }
+    if (h) { return h + 'h ' + m + 'm'; }
+    return m + 'm ' + s + 's';
+  }
+
   function positionsTable() {
     var html = '<table><thead><tr><th>Pair</th><th>Side</th><th>Net</th>' +
+      '<th title="how long the position has been open, from its entry">In position</th>' +
       '<th>Avg entry</th><th>Mark</th>' +
       '<th title="points the spread has moved in your favour, entry to ' +
       'where it would close">Move</th>' +
@@ -7016,6 +7031,10 @@
       html += '<td>' + (row.name || key) + '</td>';
       html += '<td>' + position.side + '</td>';
       html += '<td>' + qty(position.quantity) + '</td>';
+      html += '<td class="in-position" title="opened ' +
+        (position.opened_at ? new Date(position.opened_at * 1000)
+          .toLocaleString() : DASH) + '">' + inPosition(position) +
+        '</td>';
       html += '<td>' + fmt(position.entry_spread, 4) + '</td>';
       html += '<td>' + fmt(position.closing_spread, 4) + '</td>';
       html += '<td class="' + updown(position.spread_move) + '">' +
@@ -7066,11 +7085,11 @@
         legText(position.leg_b) + '</td>';
       html += '<td><button class="btn close-position">Flatten</button></td>';
       html += '</tr>';
-      html += '<tr class="detail"><td colspan="16">' +
+      html += '<tr class="detail"><td colspan="17">' +
         legDetail(position.leg_a, 'A') + ' &nbsp; ' +
         legDetail(position.leg_b, 'B') + '</td></tr>';
     });
-    if (!any) { html += '<tr><td colspan="16">nothing open</td></tr>'; }
+    if (!any) { html += '<tr><td colspan="17">nothing open</td></tr>'; }
     html += '</tbody></table>';
     html += accountReconciliation();
     return html;
