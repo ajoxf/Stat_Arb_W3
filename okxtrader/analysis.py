@@ -311,6 +311,16 @@ def returns(row, pnl):
                              else round(pnl / notional * 100.0, 6))}
 
 
+def _capital_then(capital_fn, at, capital):
+    """The capital at `at` from the ledger, or the one figure without
+    it."""
+    if capital_fn is not None and at is not None:
+        then = capital_fn(at)
+        if then:
+            return float(then)
+    return float(capital or 0.0)
+
+
 def on_capital(pnl, margin, notional, capital):
     """One trade against the CAPITAL the trader manages: its net as a
     share of it (return on capital), the margin it tied up as a share of
@@ -329,7 +339,7 @@ def on_capital(pnl, margin, notional, capital):
                          else round(notional / capital, 3))}
 
 
-def summary(positions, capital=0.0):
+def summary(positions, capital=0.0, capital_fn=None):
     """Trades opened in the window, the closed ones' net and win rate."""
     rows = list(positions or ())
     closed = [r for r in rows if r.get('closed_at') is not None
@@ -345,8 +355,11 @@ def summary(positions, capital=0.0):
     # much of it the trades tied up - on average and at most, each trade
     # by its own margin.
     capital = float(capital or 0.0)
-    shares = ([m / capital * 100.0 for _r, m in based] if capital > 0
-              else [])
+    shares = []
+    for r, m in based:
+        cap = _capital_then(capital_fn, r.get('opened_at'), capital)
+        if cap > 0:
+            shares.append(m / cap * 100.0)
     net = sum(_pnl(r) for r in closed) if closed else None
     return {'capital': capital or None,
             'return_on_capital': (round(net / capital * 100.0, 4)
@@ -366,7 +379,7 @@ def summary(positions, capital=0.0):
             'margin_trades': len(based)}
 
 
-def drawdown(positions, capital=0.0):
+def drawdown(positions, capital=0.0, capital_fn=None):
     """The equity curve over closed trades, oldest first: its peak, its
     worst fall from a peak, and how far below the peak it is now.
 
@@ -388,7 +401,7 @@ def drawdown(positions, capital=0.0):
                 'max_pct_capital': None, 'open_max': None,
                 'open_max_pct_capital': None, 'open_max_trade': None}
     peak = running = worst = 0.0
-    deepest, deepest_row = None, None
+    deepest, deepest_row, worst_row = None, None, None
     for row in closed:
         trough = row.get('trough_pnl')
         if trough is not None and float(trough) < 0:
@@ -397,18 +410,22 @@ def drawdown(positions, capital=0.0):
                 deepest, deepest_row = fall, row
         running += _pnl(row)
         peak = max(peak, running)
-        worst = max(worst, peak - running)
+        if peak - running > worst:
+            worst, worst_row = peak - running, row
     current = max(0.0, peak - running)
-    capital = float(capital or 0.0)
 
-    def on_capital(money):
-        return (round(100.0 * money / capital, 2)
-                if capital > 0 and money is not None else None)
+    def on_capital(money, row=None):
+        # Against the capital AS IT STOOD at that point, where the ledger
+        # says; the one figure otherwise.
+        cap = _capital_then(capital_fn, (row or {}).get('opened_at'),
+                            capital)
+        return (round(100.0 * money / cap, 2)
+                if cap > 0 and money is not None else None)
     deepest = None if deepest is None else round(max(deepest, worst), 2)
     return {'trades': len(closed), 'max': round(worst, 2),
-            'max_pct_capital': on_capital(worst),
+            'max_pct_capital': on_capital(worst, worst_row),
             'open_max': deepest,
-            'open_max_pct_capital': on_capital(deepest),
+            'open_max_pct_capital': on_capital(deepest, deepest_row),
             'open_max_trade': None if deepest_row is None else {
                 'position_id': deepest_row.get('position_id'),
                 'pair_key': deepest_row.get('pair_key'),
@@ -561,14 +578,21 @@ def excursion_row(row):
             'margin': returns(row, pnl)['margin']}
 
 
-def excursion_rows(positions):
+def excursion_rows(positions, capital_fn=None):
     """Closed trades that carry their extremes, newest first. Trades
     from before the extremes were tracked have none, and are left out
-    rather than shown as 0."""
-    rows = [excursion_row(r) for r in positions or ()
-            if r.get('closed_at') is not None
-            and (r.get('peak_pnl') is not None
-                 or r.get('trough_pnl') is not None)]
+    rather than shown as 0. Each carries the capital it was taken on
+    (`capital_fn`, the ledger) where that is known."""
+    rows = []
+    for r in positions or ():
+        if r.get('closed_at') is None or (r.get('peak_pnl') is None
+                                          and r.get('trough_pnl') is None):
+            continue
+        row = excursion_row(r)
+        if capital_fn is not None:
+            then = _capital_then(capital_fn, r.get('opened_at'), 0.0)
+            row['capital'] = round(then, 2) if then else None
+        rows.append(row)
     return sorted(rows, key=lambda r: -(r['closed_at'] or 0))
 
 
@@ -672,10 +696,13 @@ def calibration(positions):
                                        else round(hold, 1))}
 
 
-def journal(positions, entry_z=None, exit_z=None, capital=0.0):
+def journal(positions, entry_z=None, exit_z=None, capital=0.0,
+            capital_fn=None):
     """Every closed round trip, newest first, with a running total in
     the order they closed. `entry_z` / `exit_z` map position id to the
-    Algo's z at that end (manual trades have none)."""
+    Algo's z at that end (manual trades have none). `capital_fn(at)`: the
+    account's capital when a trade opened (OKX's ledger) - each trade's
+    'on capital' figures are on THAT, not on today's balance."""
     entry_z = entry_z or {}
     exit_z = exit_z or {}
     closed = sorted((r for r in positions or ()
@@ -702,6 +729,7 @@ def journal(positions, entry_z=None, exit_z=None, capital=0.0):
         opened = row.get('opened_at')
         gross = _gross(row)
         based = returns(row, pnl)
+        cap = _capital_then(capital_fn, opened, capital)
         out.append({
             'position_id': row.get('position_id'),
             'pair_key': row.get('pair_key'), 'side': row.get('side'),
@@ -724,7 +752,8 @@ def journal(positions, entry_z=None, exit_z=None, capital=0.0):
             'exit': exit_columns(row),
             'pnl': None if pnl is None else round(pnl, 2),
             **based,
-            **on_capital(pnl, based['margin'], based['notional'], capital),
+            **on_capital(pnl, based['margin'], based['notional'], cap),
+            'capital_at_entry': round(cap, 2) if cap else None,
             # The spread's move times k, before commission; the fees
             # are what lies between that and the net. Either is None
             # when a side of it was not measured.
@@ -1145,6 +1174,68 @@ def attach_bills(journal, bills):
             'accounts': accounts, 'after_last_trade': after}
 
 
+# -- THE CAPITAL AS IT STOOD: OKX's own ledger ----------------------------------
+
+#: OKX bill types that move money INTO or OUT OF the trading account from
+#: outside it: transfers (1) - a deposit or a withdrawal reaches the trading
+#: account as a transfer from or to the funding account.
+TRANSFER_TYPES = ('1',)
+
+
+def ledger_capital(bills):
+    """The trading account's USDT cash over time, from OKX's ledger:
+    {'opening', 'latest', 'points': [(t, balance)], 'transfers': [...]},
+    the accounts added up after every bill, oldest first; or None when
+    there is no ledger. A transfer is {'at', 'amount', 'account',
+    'balance'}: + in, - out."""
+    ordered = sorted((b for b in bills or () if b.get('bal') is not None
+                      and str(b.get('ccy') or 'USDT').upper() == 'USDT'),
+                     key=lambda b: (b.get('ts_ms') or 0, str(b.get('bill_id'))))
+    if not ordered:
+        return None
+    current = {}
+    for b in ordered:                 # each account's balance BEFORE its first bill
+        current.setdefault(b.get('account'), float(b['bal']) -
+                           float(b.get('bal_chg') or 0.0))
+    opening = round(sum(current.values()), 2)
+    points, transfers = [], []
+    for b in ordered:
+        current[b.get('account')] = float(b['bal'])
+        at = (b.get('ts_ms') or 0) / 1000.0
+        total = round(sum(current.values()), 2)
+        points.append((at, total))
+        if str(b.get('type')) in TRANSFER_TYPES:
+            transfers.append({'at': at, 'account': b.get('account'),
+                              'amount': round(float(b.get('bal_chg') or 0.0), 2),
+                              'balance': total})
+    return {'opening': opening, 'latest': points[-1][1], 'points': points,
+            'transfers': transfers}
+
+
+def capital_at(ledger, at):
+    """The account's cash JUST BEFORE `at` - what a trade opened then had
+    behind it. The opening balance before the ledger's first entry; None
+    without a ledger or a time."""
+    if not ledger or at is None:
+        return None
+    points = ledger['points']
+    lo, hi = 0, len(points)            # the first entry at or after `at`
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if points[mid][0] < float(at):
+            lo = mid + 1
+        else:
+            hi = mid
+    return ledger['opening'] if lo == 0 else points[lo - 1][1]
+
+
+def transfers_between(ledger, start=None, end=None):
+    """The transfers in [start, end), oldest first."""
+    return [x for x in (ledger or {}).get('transfers') or ()
+            if (start is None or x['at'] >= start)
+            and (end is None or x['at'] < end)]
+
+
 def reconcile_balance(account, live, ledger=None):
     """THE CHECK: the journal's last account balance - OKX's own ledger
     - against the balance OKX reports for the account NOW. `live`:
@@ -1237,7 +1328,7 @@ def _ratios(returns, scale=1.0):
             None if sortino is None else round(sortino, 2))
 
 
-def risk_ratios(trips, capital=0.0, now=None):
+def risk_ratios(trips, capital=0.0, now=None, capital_fn=None):
     """SHARPE AND SORTINO, two ways - return per unit of risk, so a
     big trade and a small one are read on one scale:
 
@@ -1263,7 +1354,8 @@ def risk_ratios(trips, capital=0.0, now=None):
             by_day[day] = by_day.get(day, 0.0) + t['pnl']
         last = int((now or max(t['closed_at'] for t in closed)) // 86400)
         days = range(min(by_day), max(last, max(by_day)) + 1)
-        daily = [by_day.get(d, 0.0) / capital for d in days]
+        daily = [by_day.get(d, 0.0) / (_capital_then(
+            capital_fn, d * 86400.0, capital) or capital) for d in days]
         out['days'] = len(daily)
         out['sharpe'], out['sortino'] = _ratios(daily, math.sqrt(365.0))
     on_margin = [t['pct_margin'] / 100.0 for t in closed
@@ -1277,23 +1369,47 @@ def risk_ratios(trips, capital=0.0, now=None):
 
 
 def report(positions, events=(), shadows=(), excursions=None, now=0.0,
-           capital=0.0, start_equity=None, period_start=None):
+           capital=0.0, start_equity=None, period_start=None, ledger=None):
     """Everything the tab shows, from what is recorded. `capital`: what
     the trader manages (CAPITAL_MANAGED), 0 when not set. `start_equity`:
     the account's equity when the period began, which the time-weighted
     return is chained from (the capital when not given); `period_start`:
-    when the period began, so its quiet first days count as days."""
+    when the period began, so its quiet first days count as days.
+
+    `ledger` (`ledger_capital`, OKX's own record of the account's cash):
+    when given, every figure on capital is on the capital AS IT STOOD -
+    each trade on the balance when it opened, each day on the balance at
+    its start - and deposits and withdrawals in the period are taken out
+    of the returns rather than read as gains or losses."""
     positions = list(positions or ())
     entry_z, exit_z = algo_z(events)
-    trips = journal(positions, entry_z, exit_z, capital)
+    capital_fn = None
+    flows = None
     base = start_equity if start_equity else capital
-    return {'summary': summary(positions, capital),
-            'risk': risk_ratios(trips, capital, now),
-            'performance': performance(trips, base, now, period_start),
+    start = period_start
+    if start is None and positions:
+        start = min((p.get('opened_at') or now for p in positions),
+                    default=None)
+    if ledger:
+        def capital_fn(at):
+            return capital_at(ledger, at)
+        then = capital_at(ledger, start)
+        if then and then > 0:
+            base = then
+        flows = transfers_between(ledger, start, None)
+    trips = journal(positions, entry_z, exit_z, capital, capital_fn)
+    return {'summary': summary(positions, capital, capital_fn),
+            'risk': risk_ratios(trips, capital, now, capital_fn),
+            'performance': performance(trips, base, now, period_start,
+                                       flows),
             'period_start': period_start, 'start_equity': base,
-            'drawdown': drawdown(positions, capital),
+            'transfers': flows or [],
+            'ledger': None if not ledger else {
+                'start': capital_at(ledger, start),
+                'latest': ledger.get('latest')},
+            'drawdown': drawdown(positions, capital, capital_fn),
             'stop_study': stop_study(positions, capital),
-            'excursion': excursion_rows(positions),
+            'excursion': excursion_rows(positions, capital_fn),
             'calibration': calibration(positions),
             'shadow': shadow_summary(shadows),
             'z_excursions': {key: excursions_view(data, now)
@@ -1534,27 +1650,49 @@ def _median(values):
     return values[mid] if n % 2 else (values[mid - 1] + values[mid]) / 2.0
 
 
-def daily_returns(trips, start_equity, first_day=None, last_day=None):
+def daily_returns(trips, start_equity, first_day=None, last_day=None,
+                  flows=None, gross=False, with_equity=False):
     """[(UTC day, P&L, return)] from the first day to the last, each
     day's closed net over the EQUITY at the start of that day (the
-    starting equity plus everything closed before it) - the returns a
-    time-weighted return is chained from. A day with no trade is a
-    return of 0: the capital was still there."""
+    starting equity, everything closed before it, and the money moved in
+    or out before it) - the returns a time-weighted return is chained
+    from. A day with no trade is a return of 0: the capital was still
+    there.
+
+    `flows`: deposits and withdrawals ({'at', 'amount'}), which change the
+    capital but are not a return. One that lands DURING a day counts in
+    that day's capital if it landed before the day's last trade closed
+    (the trades had it behind them), and from the next day if after.
+    `gross`: the day's result before fees, on the same equity (which
+    still moves by the net)."""
     closed = [t for t in trips or () if t.get('pnl') is not None
               and t.get('closed_at') is not None]
     if not closed or not start_equity or start_equity <= 0:
         return []
-    by_day = {}
+    by_day, made, last_close = {}, {}, {}
     for t in closed:
         day = int(t['closed_at'] // 86400)
-        by_day[day] = by_day.get(day, 0.0) + t['pnl']
-    first = min(by_day) if first_day is None else min(first_day, min(by_day))
-    last = max(by_day) if last_day is None else max(last_day, max(by_day))
+        made[day] = made.get(day, 0.0) + t['pnl']
+        last_close[day] = max(last_close.get(day, 0.0), t['closed_at'])
+        value = (t.get('gross_pnl') if gross else t['pnl'])
+        by_day[day] = by_day.get(day, 0.0) + float(value or 0.0)
+    first = min(made) if first_day is None else min(first_day, min(made))
+    last = max(made) if last_day is None else max(last_day, max(made))
+    moved, before = {}, {}
+    for f in flows or ():
+        day = int(f['at'] // 86400)
+        if first <= day <= last:
+            moved[day] = moved.get(day, 0.0) + float(f['amount'])
+            if f['at'] < last_close.get(day, 0.0):
+                before[day] = before.get(day, 0.0) + float(f['amount'])
     equity, out = float(start_equity), []
     for day in range(first, last + 1):
         pnl = by_day.get(day, 0.0)
-        out.append((day, pnl, pnl / equity if equity > 0 else 0.0))
-        equity += pnl
+        base = equity + before.get(day, 0.0)
+        ret = pnl / base if base > 0 else 0.0
+        out.append((day, pnl, ret, round(base, 2)) if with_equity
+                   else (day, pnl, ret))
+        equity += made.get(day, 0.0) + moved.get(day, 0.0)
     return out
 
 
@@ -1573,7 +1711,8 @@ def sharpe_annual(returns, per_year=365.0):
     return sharpe, sortino, round(se, 2)
 
 
-def performance(trips, start_equity, now=None, period_start=None):
+def performance(trips, start_equity, now=None, period_start=None,
+                flows=None):
     """THE STATISTICS AN ALLOCATOR READS, on the trades given:
 
     - RETURNS on the account, TIME-WEIGHTED: each day's net over the
@@ -1599,7 +1738,7 @@ def performance(trips, start_equity, now=None, period_start=None):
         return out
     first_day = int(period_start // 86400) if period_start else None
     last_day = int(now // 86400) if now else None
-    days = daily_returns(closed, start_equity, first_day, last_day)
+    days = daily_returns(closed, start_equity, first_day, last_day, flows)
     rets = [r for _d, _p, r in days]
     if rets:
         growth = 1.0
@@ -1607,6 +1746,24 @@ def performance(trips, start_equity, now=None, period_start=None):
             growth *= 1.0 + r
         out['days'] = len(rets)
         out['twr'] = round((growth - 1.0) * 100.0, 3)
+        # BEFORE FEES, on the same days and the same equity.
+        gross_growth = 1.0
+        gross_days = daily_returns(closed, start_equity, first_day,
+                                   last_day, flows, gross=True,
+                                   with_equity=True)
+        for _d, _p, r, _e in gross_days:
+            gross_growth *= 1.0 + r
+        # Only where every trade's gross was measured: a missing one would
+        # be read as a gross of 0.
+        out['twr_gross'] = (round((gross_growth - 1.0) * 100.0, 3)
+                            if all(t.get('gross_pnl') is not None
+                                   for t in closed) else None)
+        # Day by day, for the client's table: the net and its return, the
+        # gross and its return, and the equity the day was measured on.
+        out['daily'] = [(d, round(p, 2), r, round(gp, 2), gr, eq)
+                        for (d, p, r), (_d, gp, gr, eq)
+                        in zip(days, gross_days)]
+        out['flows'] = round(sum(float(f['amount']) for f in flows or ()), 2)
         out['annualised'] = (round((growth ** (365.0 / len(rets)) - 1.0)
                                    * 100.0, 2) if len(rets) >= 365
                              else None)
@@ -1628,16 +1785,25 @@ def performance(trips, start_equity, now=None, period_start=None):
                                 if traded else None)
         out['best_day'] = round(max(rets) * 100.0, 3)
         out['worst_day'] = round(min(rets) * 100.0, 3)
-        out['end_equity'] = round(start_equity + sum(p for _d, p, _r
-                                                     in days), 2)
-    # Max drawdown on the EQUITY, trade by trade, as a % of its peak.
+        out['end_equity'] = round(start_equity + sum(
+            t['pnl'] for t in closed) + out['flows'], 2)
+    # Max drawdown, trade by trade, on the TIME-WEIGHTED index: each
+    # trade's net over the equity it was taken on (deposits and
+    # withdrawals before it included), so money moved in or out is never
+    # read as a gain or a fall.
     if start_equity and start_equity > 0:
-        equity = peak = float(start_equity)
+        moves = sorted(flows or (), key=lambda f: f['at'])
+        equity, j = float(start_equity), 0
+        index = peak = 1.0
         worst = 0.0
         for t in closed:
+            while j < len(moves) and moves[j]['at'] < t['closed_at']:
+                equity += float(moves[j]['amount'])
+                j += 1
+            index *= 1.0 + (t['pnl'] / equity if equity > 0 else 0.0)
             equity += t['pnl']
-            peak = max(peak, equity)
-            worst = max(worst, (peak - equity) / peak if peak > 0 else 0.0)
+            peak = max(peak, index)
+            worst = max(worst, (peak - index) / peak if peak > 0 else 0.0)
         out['max_dd_pct'] = round(worst * 100.0, 3)
         if worst > 0 and out.get('twr') is not None:
             out['return_over_dd'] = round(out['twr'] / (worst * 100.0), 2)

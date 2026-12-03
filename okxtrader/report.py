@@ -362,8 +362,9 @@ def stats_panel(perf, d, gross, fees, hide, cash):
     def num(x, digits=2):
         return DASH if x is None else f'{x:.{digits}f}'
     returns = ''.join([
-        row('Gross return on capital, before fees',
-            DASH if not perf.get('start_equity') else
+        row('Gross return, time-weighted, before fees',
+            pct(perf.get('twr_gross'), 2) if perf.get('twr_gross')
+            is not None else DASH if not perf.get('start_equity') else
             pct(gross / perf['start_equity'] * 100.0), tone(gross)),
         row('Return, time-weighted' + (f' ({perf["days"]} days)'
                                        if perf.get('days') else ''),
@@ -489,8 +490,12 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
              f'before fees · fees {cash(fees, sign=False)}' + (
                  f' ({fees / gross * 100.0:.0f}% of gross)'
                  if gross and gross > 0 else '')),
-        tile('Gross return', DASH if not base else pct(gross / base * 100.0),
-             tone(gross), 'on capital, before fees'),
+        tile('Gross return', pct(perf.get('twr_gross'), 2)
+             if perf.get('twr_gross') is not None else
+             DASH if not base else pct(gross / base * 100.0),
+             tone(gross), 'time-weighted, before fees'
+             if perf.get('twr_gross') is not None
+             else 'on capital, before fees'),
         tile('Return' + (f' ({perf["days"]} days)' if perf.get('days')
                          else ''), pct(perf.get('twr'), 2),
              tone(perf.get('twr')),
@@ -559,8 +564,29 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
         return DASH if value is None else f'{value:.1f}%'
 
     rows = []
-    # NEWEST FIRST: the latest trade at the top of the journal.
+    columns = 14 if hide else 20
+    # Money moved in or out of the account: NOT a trade, and kept out of
+    # every return - but on the journal, where the Account column jumps.
+    moves = sorted(body.get('transfers') or (), key=lambda x: x['at'])
+
+    def transfer_row(x):
+        amount = x.get('amount') or 0.0
+        what = ('Transfer in' if amount > 0 else 'Transfer out')
+        return (f'<tr class="xfer"><td class="no">⇄</td>'
+                f'<td>{clock(x.get("at"))}</td>'
+                f'<td class="l" colspan="{columns - 3}"><b>{what} '
+                f'{"" if hide else cash(amount)}</b> · deposit or withdrawal'
+                f' on OKX’s ledger, not a trade: the capital changed, and it'
+                f' is kept out of every return</td>'
+                f'<td class="acct">'
+                f'{"" if hide else jcash(x.get("balance"), sign=False)}'
+                '</td></tr>')
+    # NEWEST FIRST: the latest trade at the top of the journal, each
+    # transfer above the first trade that closed after it.
     for i, t in reversed(list(enumerate(trips, 1))):
+        while moves and t.get('closed_at') is not None and \
+                moves[-1]['at'] > t['closed_at']:
+            rows.append(transfer_row(moves.pop()))
         rows.append(
             f'<tr><td class="no">{trade_ref(t)}</td>'
             f'<td>{clock(t.get("opened_at"))}<br>'
@@ -599,6 +625,8 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
                f'<td class="acct">{jcash(t.get("account_bal"), sign=False)}'
                '</td>') +
             '</tr>')
+    while moves:
+        rows.append(transfer_row(moves.pop()))
     journal = ('<table class="journal"><thead><tr><th>Trade<br>no</th>'
                '<th>Opened<br>closed</th>'
                '<th class="l">Ladder</th><th>Side</th>'
@@ -620,9 +648,17 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
     acct = body.get('account') or {}
     account_line = ''
     if acct.get('opening') is not None and not hide:
+        moved = sum(float(x.get('amount') or 0.0)
+                    for x in body.get('transfers') or ())
+        made = sum(t['pnl'] for t in priced)
+        other = (acct.get('latest') or 0.0) - acct['opening'] - made - moved
         account_line = (f' · OKX account: opening '
-                        f'{cash(acct["opening"], sign=False)} → now '
-                        f'{cash(acct.get("latest"), sign=False)} '
+                        f'{cash(acct["opening"], sign=False)}'
+                        f' + trades {cash(made)}'
+                        + (f' + transfers {cash(moved)}' if moved else '')
+                        + (f' + funding and other {cash(other)}'
+                           if abs(other) >= 0.01 else '')
+                        + f' = now {cash(acct.get("latest"), sign=False)} '
                         f'(OKX’s ledger)')
         rec = acct.get('reconcile') or {}
         if rec:
@@ -683,10 +719,10 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
             f'<td>{side(r.get("side"))}</td>'
             f'<td class="l">{_e(r.get("exit_reason") or DASH)}</td>'
             + ('' if hide else f'<td class="down">{cash(mae)}</td>') +
-            f'<td class="{tone(mae)}">{share(mae, capital)}</td>'
+            f'<td class="{tone(mae)}">{share(mae, r.get("capital") or capital)}</td>'
             f'<td class="{tone(mae)}">{share(mae, r.get("margin"))}</td>'
             + ('' if hide else f'<td class="up">{cash(mfe)}</td>') +
-            f'<td class="{tone(mfe)}">{share(mfe, capital)}</td>'
+            f'<td class="{tone(mfe)}">{share(mfe, r.get("capital") or capital)}</td>'
             f'<td class="{tone(mfe)}">{share(mfe, r.get("margin"))}</td>'
             + ('' if hide else
                f'<td class="{tone(r.get("pnl"))}">{cash(r.get("pnl"))}</td>')
@@ -737,15 +773,34 @@ def render(body, names=None, days=7.0, pair_key=None, now=None,
         f'<a class="{"on" if m == pnl else ""}" href="{_e(link(m))}">'
         f'{m.title()}</a>' for m in PNL_MODES) if link else ''
 
+    def capital_text():
+        # The desk's capital is the trading account's CASH on OKX's own
+        # ledger. OKX's equity can be more: a position or an asset on the
+        # account that is not one of the desk's trades - said beside it,
+        # and in none of the returns.
+        if pnl != 'show':
+            return 'not shown' if capital else 'not set'
+        ledger = body.get('ledger') or {}
+        rec = (body.get('account') or {}).get('reconcile') or {}
+        if ledger.get('latest') is not None:
+            text = (money(ledger['latest'], sign=False)
+                    + ' (OKX cash, its ledger)')
+            equity = rec.get('okx_equity')
+            if equity and abs(equity - ledger['latest']) >= 1.0:
+                text += (f' · OKX equity {money(equity, sign=False)}, '
+                         f'{money(equity - ledger["latest"], sign=False)} '
+                         'not the desk’s')
+            return text
+        if not capital:
+            return 'not set'
+        return money(capital, sign=False) + (
+            ' (account balance)' if s.get('capital_source') == 'balance'
+            else '')
+
     meta = [('Period', period_text(days) + (f' · {span}' if span
                                             else '')),
             ('Ladders', name(pair_key) if pair_key else 'Every ladder'),
-            ('Capital managed', ((money(capital, sign=False)
-                                  + (' (account balance)' if
-                                     s.get('capital_source') == 'balance'
-                                     else ''))
-                                 if pnl == 'show' else 'not shown')
-             if capital else 'not set'),
+            ('Capital managed', capital_text()),
             ('Prepared', time.strftime('%d %b %Y, %H:%M',
                                        time.localtime(now)))]
     meta_html = ''.join(f'<div><span>{k}</span>{_e(v)}</div>'
@@ -789,8 +844,15 @@ OKX account’s balance after the trade’s last fill, from OKX’s own ledger
 the fees as a share of what the spread move made (a dash where the move
 lost). <b>On margin</b>:
 net ÷ the margin both legs tied up at entry. <b>On capital</b>: net ÷
-the capital managed. <b>% of capital used</b>: the margin both legs tied
-up at entry ÷ the capital managed. <b>Return</b>: time-weighted - each
+the account’s cash when the trade opened (OKX’s ledger; the capital
+managed where there is no ledger). <b>% of capital used</b>: the margin
+both legs tied up at entry ÷ that same capital. <b>Capital managed</b>: the trading
+account’s cash on OKX’s ledger; where OKX’s equity is more, the rest is a
+position or an asset on the account that is not one of the desk’s trades,
+and is in none of these figures. <b>Transfers</b>
+(⇄): deposits and withdrawals - they change the capital, so they are kept
+out of every return (time-weighted: a transfer during a day is in that
+day's capital if it landed before the day's trades closed). <b>Return</b>: time-weighted - each
 day's net ÷ the equity at the start of that day, chained; a period under
 a year is never annualised. <b>Sharpe</b> and <b>Sortino</b>: the daily
 returns' mean over their standard deviation (Sortino: over the losses'
@@ -915,11 +977,32 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
     def on_cap(x):
         return None if x is None or not capital else x / capital * 100.0
     monthly, periods = _periods(trips, days, now)
+    # TIME-WEIGHTED, where the equity is known day by day (OKX's ledger):
+    # each period's return is its days' returns chained, each day on the
+    # equity it started with - so a deposit is never read as a gain, and
+    # a trade on a small account is not shrunk by today's larger one.
+    perf = body.get('performance') or {}
+    by_period = {}
+    pfmt = '%b %Y' if monthly else '%a %d %b %Y'
+    for row in perf.get('daily') or ():
+        day, _pnl, r, _gp, gr, equity = row
+        label = time.strftime(pfmt, time.gmtime(day * 86400))
+        cell = by_period.setdefault(label, [1.0, 1.0, equity])
+        cell[0] *= 1.0 + r
+        cell[1] *= 1.0 + gr
+    period_ret = {k: (v[0] - 1.0) * 100.0 for k, v in by_period.items()}
+    period_gross = {k: (v[1] - 1.0) * 100.0 for k, v in by_period.items()}
+    period_equity = {k: v[2] for k, v in by_period.items()}
+    # Only on the ledger's equity: without it the capital is one figure,
+    # and the table stays on it.
+    weighted = bool(by_period) and bool(body.get('ledger'))
     # ONE SOURCE for every total on the page: the periods' own sums, so
     # the Net P&L tile is the table's last cumulative figure to the cent.
     periods = [(label, round(value, 2)) for label, value in periods]
     net = round(sum(v for _l, v in periods), 2) if periods else None
     ret = None if net is None or not capital else net / capital * 100.0
+    if weighted and perf.get('twr') is not None:
+        ret = perf['twr']
     # DRAWDOWN ON THE TABLE'S OWN BASIS: the worst fall of the
     # cumulative result from a peak, period end to period end - a fall
     # the client can find in the table. The deeper fall within a period
@@ -929,9 +1012,29 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
         running += value
         peak = max(peak, running)
         fall = max(fall, peak - running)
+    fall_pct = None
+    if weighted:
+        index = top = 1.0
+        worst_fall = 0.0
+        for label, _value in periods:
+            index *= 1.0 + period_ret.get(label, 0.0) / 100.0
+            top = max(top, index)
+            worst_fall = max(worst_fall, (top - index) / top)
+        fall_pct = worst_fall * 100.0
     inner = max(d.get('max') or 0.0, d.get('open_max') or 0.0)
     best = max(periods, key=lambda p: p[1]) if periods else None
     worst = min(periods, key=lambda p: p[1]) if periods else None
+    if weighted and periods:
+        best = max(periods, key=lambda p: period_ret.get(p[0], 0.0))
+        worst = min(periods, key=lambda p: period_ret.get(p[0], 0.0))
+
+    def period_pct(item):
+        # A period's return: chained from its days where they are known.
+        if item is None:
+            return None
+        if weighted:
+            return period_ret.get(item[0])
+        return on_cap(item[1])
     unit = 'month' if monthly else 'day'
     # The DAYS the return is over: the period's own, or - the whole
     # record - from the first trade's day to today.
@@ -950,7 +1053,10 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
         tile('Return on capital' + (f' ({span_days} days)' if span_days
                                     else ''), pct(ret), tone(ret),
              'after trading costs' if capital else 'capital not set'),
-        tile('Gross return on capital', pct(on_cap(gross_total)),
+        tile('Gross return on capital',
+             pct(perf['twr_gross']) if weighted
+             and perf.get('twr_gross') is not None
+             else pct(on_cap(gross_total)),
              tone(gross_total), 'before trading costs (fees)'
              if capital else 'capital not set'),
         tile('Monthly return', pace(monthly_ret), tone(monthly_ret),
@@ -973,6 +1079,7 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
                  else f"{body['performance']['sortino']:.2f}") + ' · '
              + sharpe_words(body.get('performance') or {})),
         tile('Max drawdown', DASH if not periods
+             else pct(-fall_pct) if fall_pct is not None
              else pct(-on_cap(fall)) if capital else cash(-fall),
              'down' if fall else '',
              f'worst fall from a peak, {unit} end to {unit} end' + (
@@ -981,10 +1088,11 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
                  f'. Within a {unit}: {pct(-on_cap(inner))}'
                  if capital and inner > fall + 0.005 else '')),
         tile(f'Best {unit}', DASH if best is None else
-             pct(on_cap(best[1])) if capital else cash(best[1]),
+             pct(period_pct(best)) if capital or weighted else cash(best[1]),
              tone(best and best[1]), _e(best[0]) if best else ''),
         tile(f'Worst {unit}', DASH if worst is None else
-             pct(on_cap(worst[1])) if capital else cash(worst[1]),
+             pct(period_pct(worst)) if capital or weighted
+             else cash(worst[1]),
              tone(worst and worst[1]), _e(worst[0]) if worst else ''),
     ])
 
@@ -993,25 +1101,38 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
 
     def share(value, base):
         return None if not base else value / base * 100.0
-    rows, running = [], 0.0
+    rows, running, chained = [], 0.0, 1.0
     for label, value in periods:
         running += value
         margin, peak = deployed.get(label, (0.0, 0.0))
         on_margin, on_used = share(value, margin), share(value, peak)
         gross_day = gross_by.get(label)
+        if weighted:
+            chained *= 1.0 + period_ret.get(label, 0.0) / 100.0
+            base_then = period_equity.get(label) or capital
+            ret_cell, gross_cell = (period_ret.get(label),
+                                    period_gross.get(label))
+            cum_cell = (chained - 1.0) * 100.0
+            used_cell = (None if not peak or not base_then
+                         else peak / base_then * 100.0)
+        else:
+            ret_cell, gross_cell = on_cap(value), on_cap(gross_day)
+            cum_cell = on_cap(running)
+            used_cell = (None if not peak or not capital
+                         else peak / capital * 100.0)
         rows.append(
             f'<tr><td class="l">{_e(label)}</td>' +
             ('' if hide else
              f'<td class="{tone(gross_day)}">{cash(gross_day)}</td>'
              f'<td class="{tone(value)}">{cash(value)}</td>') +
-            f'<td class="{tone(gross_day)}">{pct(on_cap(gross_day))}</td>'
-            f'<td class="{tone(value)}">{pct(on_cap(value))}</td>'
+            f'<td class="{tone(gross_day)}">{pct(gross_cell)}</td>'
+            f'<td class="{tone(value)}">{pct(ret_cell)}</td>'
             + ('' if hide else
                f'<td>{cash(peak, sign=False) if peak else DASH}</td>') +
-            f'<td>{DASH if not peak or not capital else f"{peak / capital * 100.0:.1f}%"}</td>'
+            f'<td>{DASH if used_cell is None else f"{used_cell:.1f}%"}</td>'
             f'<td class="{tone(on_used)}">{pct(on_used)}</td>'
             f'<td class="{tone(on_margin)}">{pct(on_margin)}</td>'
-            f'<td class="{tone(running)}"><b>{pct(on_cap(running))}</b></td>'
+            f'<td class="{tone(running)}"><b>{pct(cum_cell)}</b></td>'
             + ('' if hide else
                f'<td class="{tone(running)}">{cash(running)}</td>') +
             '</tr>')
@@ -1044,7 +1165,12 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
     meta = [('Period', period_text(days) + (f' · {span}' if span else '')),
             ('Capital managed', ((money(capital, sign=False) + (
                 ' (balance at the period start)' if
-                s.get('capital_source') == 'balance at the start' else ''))
+                s.get('capital_source') == 'balance at the start' else
+                ' (OKX ledger at the period start)' if
+                s.get('capital_source') == 'OKX ledger at the period start'
+                else '') + (
+                f' · transfers in the period {money(perf.get("flows"))}'
+                if perf.get('flows') else ''))
                 if pnl == 'show' else 'not shown')
              if capital else 'not set'),
             ('Prepared', time.strftime('%d %b %Y, %H:%M',
@@ -1071,10 +1197,13 @@ def render_client(body, days=7.0, now=None, logo='', desk_name='Nexus',
 <section class="tiles client">{tiles}</section>
 <section class="panel"><h2>Returns by {unit}</h2>{table}</section>
 <footer class="notes"><b>Return</b> is the net result after trading
-costs, divided by the capital at the start of the period.
+costs, time-weighted: each day's result over the account's equity at the
+start of that day, chained, so deposits and withdrawals change the
+capital but are never counted as a return (a transfer during a day is in
+that day's capital if it landed before the day's trades closed).
 <b>Gross P&amp;L</b> is what the trades made before trading costs (fees);
-<b>Net P&amp;L</b> after them. <b>Cumulative return</b> adds each {unit}'s
-return. <b>Capital
+<b>Net P&amp;L</b> after them. <b>Cumulative return</b> chains each
+{unit}'s return. <b>Capital
 deployed</b>: the most margin tied up at any one moment in the {unit}; <b>capital utilised</b> is
 that as a % of the capital managed;
 <b>return on capital deployed</b> is the net over it. <b>Return on
@@ -1156,6 +1285,7 @@ td.l, th.l { text-align: left; }
 td.no { font-weight: 700; color: var(--navy); }
 .journal .closed { color: var(--mute); }
 .journal td.acct { font-weight: 600; color: var(--navy); }
+.journal tr.xfer td { background: #fff8e6; color: #5b4a12; }
 .journal th.nw { white-space: nowrap; }
 .excursion { margin-top: 2px; }
 .returns { font-size: 12px; }

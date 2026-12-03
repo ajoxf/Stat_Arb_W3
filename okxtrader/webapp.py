@@ -808,7 +808,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             raw, positions, start, capital, capital_source)
         body = analysis.report(positions, events, now=now, capital=capital,
                                start_equity=start_equity,
-                               period_start=period_start)
+                               period_start=period_start,
+                               ledger=analysis.ledger_capital(bills))
         body['testing'] = testing
         body.setdefault('summary', {})['capital_source'] = capital_source
         analysis.number_trades(body, analysis.trade_numbers(
@@ -867,8 +868,18 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
                 base_source = 'balance at the start'
             client_start = start if since is None else max(start or since,
                                                             since)
+            ledger = analysis.ledger_capital(_bills)
             client = analysis.report(closed, now=now, capital=base,
-                                     period_start=client_start)
+                                     period_start=client_start,
+                                     ledger=ledger)
+            if ledger:
+                # The capital the client's returns start from: OKX's
+                # ledger at the period's start, deposits and withdrawals
+                # after it taken out of the returns.
+                base_source = 'OKX ledger at the period start'
+                start_cash = (client.get('ledger') or {}).get('start')
+                if start_cash:
+                    client.setdefault('summary', {})['capital'] = start_cash
             client.setdefault('summary', {})['capital_source'] = base_source
             page = trade_report.render_client(
                 client, days, now, logo=trade_report.logo_html(folder),
@@ -1425,7 +1436,8 @@ def create_app(status_path='status.json', command_path='commands.jsonl',
             raw, positions, start, capital, capital_source)
         body = analysis.report(positions, events, shadows, excursions, now,
                                capital=capital, start_equity=start_equity,
-                               period_start=period_start)
+                               period_start=period_start,
+                               ledger=analysis.ledger_capital(bills))
         body['testing'] = testing
         body['track_record_from'] = (raw.get('settings') or {}).get(
             'TRACK_RECORD_FROM') or ''
