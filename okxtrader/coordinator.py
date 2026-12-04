@@ -148,6 +148,17 @@ class Coordinator:
         self.dominance = Dominance(
             every_sec=self.config.get('BTC_DOMINANCE_SEC', 300.0),
             clock=clock)
+        #: THE MARKET RECORDER: open interest, funding, long/short
+        #: ratios, taker flow, liquidations, book depth and option vol for
+        #: BTC and ETH, saved every few minutes to `flow/` next to the
+        #: status file - so warning signs before a shock can be tested
+        #: later. A record only, on its own thread.
+        from .flowrec import FlowRecorder
+        self.flow_recorder = FlowRecorder(
+            os.path.join(os.path.dirname(os.path.abspath(status_path)),
+                         'flow'),
+            every_sec=self.config.get('FLOW_RECORDER_SEC', 300.0),
+            clock=clock)
         #: THE ECONOMIC CALENDAR: the high-impact US releases, their
         #: figures from BLS / DOL / EIA the moment they land, and what
         #: the spreads did. A reading only, on its own thread.
@@ -4675,6 +4686,7 @@ class Coordinator:
             'click_to_on_ms': list(self.executor.timings[-50:]),
             'pairs': pairs,
             'btc_dominance': self._btc_dominance(),
+            'flow_recorder': self._flow_recorder(),
             'calendar': self._economic_calendar(pairs),
             # How the last read of OKX's account ledger went.
             'ledger': dict(getattr(self, 'ledger_status', None) or {}),
@@ -4722,6 +4734,19 @@ class Coordinator:
             return snap
         except Exception as e:                       # a reading only
             logging.info('calendar unavailable: %s', e)
+            return None
+
+    def _flow_recorder(self):
+        """The market recorder's state, starting its next read when one
+        is due (on a thread of its own: this never waits for OKX)."""
+        recorder = getattr(self, 'flow_recorder', None)
+        if recorder is None:
+            return None
+        try:
+            recorder.refresh_if_due()
+            return recorder.snapshot()
+        except Exception as e:                       # a record only
+            logging.info('market recorder unavailable: %s', e)
             return None
 
     def _btc_dominance(self):

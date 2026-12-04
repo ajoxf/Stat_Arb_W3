@@ -73,3 +73,4 @@ client_payouts.json
 # The economic calendar: its readings and the forecasts typed in.
 econ_calendar.json
 econ_forecasts.json
+flow/

@@ -647,6 +647,18 @@ def _no_coingecko(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_market_recorder(monkeypatch):
+    """The market recorder reads OKX's public data on the trading PC.
+    Never from a test: its reader refuses here, so nothing is fetched and
+    no `flow` file is written; its own tests bring their own answers."""
+    from okxtrader import flowrec
+
+    def offline(url, timeout=10.0):
+        raise ConnectionError('no network in tests')
+    monkeypatch.setattr(flowrec, '_http_get', offline)
+
+
+@pytest.fixture(autouse=True)
 def _no_economic_calendar(monkeypatch):
     """The calendar reads BLS, DOL and EIA on the trading PC. A
     coordinator built in a test has it off; the tests of the calendar

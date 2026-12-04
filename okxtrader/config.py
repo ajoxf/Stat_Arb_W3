@@ -410,6 +410,12 @@ DEFAULT_SETTINGS = {
     #: CoinGecko) is read for the Algo panel and Telegram, in seconds.
     #: 0 = not read at all. A reading only: nothing is decided from it.
     'BTC_DOMINANCE_SEC': 300.0,
+    #: How often the market recorder saves BTC and ETH open interest,
+    #: funding, long/short ratios, taker flow, liquidations, book depth
+    #: and option vol (OKX public data) to the `flow` folder beside the
+    #: status file, in seconds. 0 = off. A record only: nothing is
+    #: traded or decided from it.
+    'FLOW_RECORDER_SEC': 300.0,
     # The economic calendar: PARKED (off) until a source with timely
     # data is chosen. On, it reads ForexFactory and the US agencies and
     # shows high-impact releases on the desk and in Telegram.
