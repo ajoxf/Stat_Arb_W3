@@ -171,6 +171,19 @@ DEFAULT_PARAMS = {
     'calm_on': False,
     'calm_pct': 2.0,
     'calm_days': 7.0,
+    #: COINTEGRATION GATE: is the spread mean-reverting at all this week?
+    #: Over the last `coint_days` days of 15-minute closes of the spread
+    #: (leg B - beta x leg A), an ADF test - the change in the spread
+    #: against its last level - and the half-life it implies. PASS when
+    #: the test's t is below `coint_adf` (-2.86 is 95 % confidence) and
+    #: the half-life is at most `coint_hl_max_h` hours. Always measured
+    #: and shown on the Coint chip; it holds back new entries, on either
+    #: side, only with `coint_on` - and then, as every filter does, an
+    #: unmeasured gate BLOCKS. Exits are never held back.
+    'coint_on': False,
+    'coint_days': 7.0,
+    'coint_adf': -2.86,
+    'coint_hl_max_h': 24.0,
     #: No entry signal in the last this-many minutes before the session
     #: cutoff, or after it. 0 = off.
     'cutoff_buffer_min': 20,
@@ -325,7 +338,7 @@ def for_side(params, side):
 
 _BOOLS = ('stop_z_on', 'reversion_on', 'time_stop_on', 'stop_loss_on',
           'progress_bar', 'edge_on', 'regime_on', 'prob_on', 'reentry_on',
-          'trend_on', 'calm_on', 'add_on')
+          'trend_on', 'calm_on', 'coint_on', 'add_on')
 _INTS = ('timeframe_min', 'length', 'confirm_ticks', 'time_stop_candles',
          'max_trades_day', 'max_losses_row', 'regime_min_crossings',
          'atr_period', 'max_adds')
@@ -336,6 +349,11 @@ LEVEL_MODES = ('MARGIN', 'ATR')
 #: The calm filter's longest look-back: 30 days of 1-hour bars is 720 of
 #: each leg, a few pages of history.
 CALM_DAYS_MAX = 30.0
+
+
+#: The cointegration gate's longest look-back: 30 days of 15-minute bars
+#: is 2,880 of each leg, about thirty pages of history.
+COINT_DAYS_MAX = 30.0
 
 
 #: How one Algo trade is sized.
@@ -429,6 +447,13 @@ def clean_params(raw):
     if out['calm_days'] <= 0:
         out['calm_days'] = DEFAULT_PARAMS['calm_days']
     out['calm_days'] = min(out['calm_days'], CALM_DAYS_MAX)
+    if out['coint_days'] <= 0:
+        out['coint_days'] = DEFAULT_PARAMS['coint_days']
+    out['coint_days'] = min(out['coint_days'], COINT_DAYS_MAX)
+    if out['coint_adf'] >= 0:
+        out['coint_adf'] = DEFAULT_PARAMS['coint_adf']
+    if out['coint_hl_max_h'] <= 0:
+        out['coint_hl_max_h'] = DEFAULT_PARAMS['coint_hl_max_h']
     if out['algo_qty'] <= 0:
         out['algo_qty'] = DEFAULT_PARAMS['algo_qty']
     out['atr_period'] = max(2, out['atr_period'])
@@ -500,6 +525,16 @@ def check_params(raw):
         elif key == 'calm_days' and not 0 < number <= CALM_DAYS_MAX:
             problems.append(f'calm filter days must be above 0 and at '
                             f'most {CALM_DAYS_MAX:g}')
+        elif key == 'coint_days' and not 0 < number <= COINT_DAYS_MAX:
+            problems.append(f'cointegration gate days must be above 0 and '
+                            f'at most {COINT_DAYS_MAX:g}')
+        elif key == 'coint_adf':
+            if number >= 0:
+                problems.append('cointegration gate t must be below 0 - '
+                                '-2.86 is 95 % confidence')
+        elif key == 'coint_hl_max_h' and number <= 0:
+            problems.append('cointegration gate half-life must be above 0 '
+                            'hours')
         elif key == 'add_sigma' and number <= 0:
             problems.append('add distance must be above 0 sigma')
         elif key == 'atr_period' and number < 2:

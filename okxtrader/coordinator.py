@@ -133,6 +133,11 @@ class Coordinator:
         #: pair key -> {'at', 'days', 'reading'}: the calm filter's last
         #: read of the legs' ratio move (`_calm_gate`).
         self._calm = {}
+        #: pair key -> {'at', 'key', 'reading'}: the cointegration gate's
+        #: last test of the spread (`_coint_gate`), and the keys of the
+        #: reads running now.
+        self._coint = {}
+        self._coint_busy = set()
         #: Called with an account name to try, ONCE, to bring up a leg
         #: that was not there at startup. None = never retry (the
         #: tests, and anything driving the legs itself).
@@ -2872,7 +2877,8 @@ class Coordinator:
         return {'health': health, 'cutoff_min': cutoff_min, 'day': day,
                 'cost': self._algo_cost(pair), 'size': size,
                 'session': session, 'levels': self._levels_gate(pair, md),
-                'calm': self._calm_gate(pair)}
+                'calm': self._calm_gate(pair),
+                'coint': self._coint_gate(pair)}
 
     #: How often the calm filter reads the legs' history again, and how
     #: soon after a failed read it tries again.
@@ -2899,6 +2905,82 @@ class Coordinator:
         reading = self._read_calm(pair, days)
         self._calm[pair.key] = {'at': now, 'days': days, 'reading': reading}
         return reading
+
+    #: How often the cointegration gate tests the spread again, and how
+    #: soon after a read that measured nothing. False switches the reads
+    #: off (the test suite, which has no OKX history to read).
+    COINT_REFRESH_SEC = 900.0
+    COINT_RETRY_SEC = 120.0
+    COINT_READS = True
+
+    def _coint_gate(self, pair):
+        """The cointegration gate's reading for this ladder - its
+        spread's ADF t and half-life over `coint_days` of 15-minute
+        closes (`algodesk.coint_test`), as {'t', 'half_life_h', 'bars',
+        'then_at', 'now_at', 'note'}; 't' None with a note while it is
+        not measured.
+
+        Always read, whether it blocks or not: it is shown on the Coint
+        chip either way. Read OFF the trading loop - a week of two legs'
+        15-minute bars is several pages from OKX - and kept for
+        COINT_REFRESH_SEC; a changed beta or lookback reads again at
+        once."""
+        if not self.COINT_READS:
+            return None
+        params = algo_module.clean_params(getattr(pair, 'algo_params', None))
+        beta = float(getattr(pair, 'hedge_ratio', None) or 1.0)
+        key = (params['coint_days'], beta)
+        now = self.clock()
+        cached = self._coint.get(pair.key)
+        if cached is not None and cached['key'] == key:
+            ok = cached['reading'].get('t') is not None
+            wait = self.COINT_REFRESH_SEC if ok else self.COINT_RETRY_SEC
+            if now - cached['at'] < wait:
+                return cached['reading']
+        if pair.key not in self._coint_busy:
+            self._coint_busy.add(pair.key)
+
+            def read():
+                try:
+                    reading = self._read_coint(pair, key[0], beta)
+                except Exception as exc:              # never kill the loop
+                    reading = {'t': None, 'note': f'not read ({exc})'}
+                self._coint[pair.key] = {'at': self.clock(), 'key': key,
+                                         'reading': reading}
+                self._coint_busy.discard(pair.key)
+
+            if self.config.get('COINT_SYNC'):
+                read()
+            else:
+                threading.Thread(target=read, daemon=True,
+                                 name='coint-gate').start()
+        cached = self._coint.get(pair.key)
+        if cached is None or cached['key'] != key:
+            return {'t': None, 'note': 'reading the legs\' history'}
+        return cached['reading']
+
+    def _read_coint(self, pair, days, beta):
+        leg_a = self.legs.get(pair.account_a)
+        leg_b = self.legs.get(pair.account_b)
+        if leg_a is None or leg_b is None:
+            return {'t': None, 'note': 'a leg is not connected'}
+        count = int(days * 24 * 60 / algodesk.COINT_BAR_MIN) + 32
+        try:
+            bars_a = leg_a.rates(pair.symbol_a, algodesk.COINT_BAR_MIN, count)
+            bars_b = leg_b.rates(pair.symbol_b, algodesk.COINT_BAR_MIN, count)
+        except Exception as e:
+            logging.warning('%s: cointegration gate history unavailable: %s',
+                            pair.key, e)
+            return {'t': None, 'note': f'history unavailable ({e})'}
+        reading = algodesk.coint_test(
+            bars_a, bars_b, beta, days,
+            bands.round_offset(self._offset_of(pair.account_a)),
+            bands.round_offset(self._offset_of(pair.account_b)))
+        if reading is None or reading.get('t') is None:
+            return {'t': None,
+                    'note': f'the legs\' 15-minute history does not reach '
+                            f'{days:g} days back yet'}
+        return dict(reading, note=None)
 
     def _read_calm(self, pair, days):
         leg_a = self.legs.get(pair.account_a)

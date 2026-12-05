@@ -3918,6 +3918,10 @@
     ['.ls-az-calm-on', 'calm_on', 'check'],
     ['.ls-az-calm', 'calm_pct', 'number'],
     ['.ls-az-calm-days', 'calm_days', 'number'],
+    ['.ls-az-coint-on', 'coint_on', 'check'],
+    ['.ls-az-coint-adf', 'coint_adf', 'number'],
+    ['.ls-az-coint-hl', 'coint_hl_max_h', 'number'],
+    ['.ls-az-coint-days', 'coint_days', 'number'],
     ['.ls-az-hl-min', 'half_life_min_min', 'number'],
     ['.ls-az-hl-max', 'half_life_max_min', 'number'],
     ['.ls-az-stop-on', 'stop_z_on', 'check'],
@@ -5646,6 +5650,9 @@
       '<small>Regime</small></div>' +
       '<div>' + trendBadge(filters.trend || {}) + '<small>Trend</small></div>' +
       '<div>' + calmBadge(filters.calm || {}) + '<small>Calm</small></div>' +
+      '<div class="aw-coint">' + cointBadge(filters.coint || {}) +
+      '<small>' + ((filters.coint || {}).on ? 'Coint' : 'Coint \u00b7 watch') +
+      '</small></div>' +
       '<div>' + badge(filters.ready ? 'YES' : 'NO', filters.ready ? 'ok' : 'wait')
       + '<small>Ready</small></div>' +
       ((band[0] || band[1]) ? '<div>' + badge(
@@ -5730,6 +5737,30 @@
     return calm.state === 'MOVING'
       ? badge('\u2717', 'bad', why + ' \u2014 no new trade')
       : badge('\u2713', 'ok', why);
+  }
+
+  function cointBadge(coint) {
+    /* The cointegration gate: is the spread mean-reverting at all over
+     * the last days - an ADF test's t and the half-life it implies.
+     * Always shown; it holds back new entries only when it is switched
+     * on in the settings ("watch" under it says it is not). */
+    var blocks = !!coint.on;
+    var tail = blocks ? ' \u2014 no new trade on either side'
+      : ' \u2014 shown only: it does not block (turn it on in the settings)';
+    if (coint.t === null || coint.t === undefined) {
+      return badge(blocks ? 'WAIT' : '\u2014', blocks ? 'wait' : 'off',
+        'the ' + (coint.days || 7) + '-day test is not measured yet' +
+        (coint.note ? ' \u2014 ' + coint.note : '') +
+        (blocks ? ' \u2014 no entry until it is' : ''));
+    }
+    var hl = coint.half_life_h;
+    var why = 'over ' + coint.days + ' days of 15-min closes: t ' +
+      coint.t.toFixed(2) + ' (pass below ' + coint.limit_t + '), half-life ' +
+      (hl === null || hl === undefined ? 'none (not reverting)'
+        : hl.toFixed(1) + ' h') + ' (pass at most ' + coint.limit_hl_h + ' h)';
+    return coint.state === 'PASS'
+      ? badge('PASS', 'ok', why + ' \u2014 the spread is reverting')
+      : badge('FAIL', blocks ? 'bad' : 'wait', why + tail);
   }
 
   function sideWords(side) {

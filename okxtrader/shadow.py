@@ -150,7 +150,7 @@ class ShadowAlgo:
         if not gates.get('warmup'):
             gates['warmup'] = self._warmup(now, md, gates)
         filters, check = judge_filters(p, md, stats, closes, cost_in,
-                                       gates.get('calm'))
+                                       gates.get('calm'), gates.get('coint'))
         filters['ready'] = bool(filters['ready'] and
                                 gates['warmup'].get('done'))
         gates['entry_check'] = check

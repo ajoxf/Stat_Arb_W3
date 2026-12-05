@@ -5114,6 +5114,59 @@ def test_the_Algo_has_a_window_of_its_own_with_the_three_panels(page):
         "() => !document.querySelector('.window.algowin')", timeout=WAIT)
 
 
+def test_the_coint_chip_shows_the_gate_and_whether_it_blocks(page):
+    """The cointegration gate on its own chip: PASS / FAIL with t and
+    half-life in its tooltip. 'Coint · watch' while it only shows; a
+    FAIL is red only once it blocks. The control: unmeasured shows a
+    dash while watching, WAIT while blocking."""
+    open_ladder(page)
+    publisher = page.paths['publisher']
+    publisher.algo = 'ALGO'
+    coint = {'on': False, 't': -3.1, 'half_life_h': 9.5, 'limit_t': -2.86,
+             'limit_hl_h': 24, 'days': 7, 'state': 'PASS', 'now_at': None,
+             'note': None}
+    chip = '.window.algowin .aw-coint'
+
+    def show(**over):
+        block = _algo_block()
+        block['filters']['coint'] = dict(coint, **over)
+        publisher.algo_block = block
+        publisher.publish()
+
+    def wait_for(text, label):
+        page.wait_for_function(
+            "([sel, t, l]) => { const c = document.querySelector(sel);"
+            " return c && c.querySelector('.aw-badge').textContent === t"
+            " && c.querySelector('small').textContent === l; }",
+            arg=[chip, text, label], timeout=WAIT)
+        return page.locator(chip + ' .aw-badge')
+
+    try:
+        show()
+        page.wait_for_selector(chip, timeout=WAIT)
+        b = wait_for('PASS', 'Coint · watch')
+        assert 'ok' in b.get_attribute('class')
+        title = b.get_attribute('title')
+        assert 't -3.10' in title and '9.5 h' in title and '-2.86' in title
+        show(t=-1.4, half_life_h=40.0, state='FAIL')
+        b = wait_for('FAIL', 'Coint · watch')
+        assert 'wait' in b.get_attribute('class')
+        assert 'does not block' in b.get_attribute('title')
+        show(t=-1.4, half_life_h=40.0, state='FAIL', on=True)
+        b = wait_for('FAIL', 'Coint')
+        assert 'bad' in b.get_attribute('class')
+        assert 'no new trade' in b.get_attribute('title')
+        show(t=None, half_life_h=None, state=None, note='no leg')
+        wait_for('—', 'Coint · watch')
+        show(t=None, half_life_h=None, state=None, note='no leg', on=True)
+        b = wait_for('WAIT', 'Coint')
+        assert 'no leg' in b.get_attribute('title')
+    finally:
+        publisher.algo = 'NONE'
+        publisher.algo_block = None
+        publisher.publish()
+
+
 def test_a_blocked_signal_names_the_filter_that_held_it(page):
     open_ladder(page)
     publisher = page.paths['publisher']

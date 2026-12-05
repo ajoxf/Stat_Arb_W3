@@ -413,7 +413,7 @@ class AlgoDesk:
         self._backfill_if_due(pair, run, now)
         stats = run.candles.stats()
         filters, check = self._filters(run, md, stats, gates.get('cost'),
-                                       gates.get('calm'))
+                                       gates.get('calm'), gates.get('coint'))
         # READY is the band AND the warm-up: a band loaded from history
         # in a second is not a feed that has been watched.
         filters['ready'] = bool(filters['ready'] and gates['warmup']['done'])
@@ -538,11 +538,11 @@ class AlgoDesk:
             except Exception as e:           # never let a record stop a poll
                 logging.error('could not record a held-back signal: %s', e)
 
-    def _filters(self, run, md, stats, cost_in, calm=None):
+    def _filters(self, run, md, stats, cost_in, calm=None, coint=None):
         """The filters' readings for the panel, and the entry check —
         `judge_filters`, on this ladder's own candles."""
         return judge_filters(run.params, md, stats, run.candles.closes(),
-                             cost_in, calm)
+                             cost_in, calm, coint)
 
     def _send(self, pair, run, intent, now):
         """Hand a LIVE intent to the live sink, and keep score."""
@@ -761,8 +761,23 @@ CALM_BAR_MIN = 60
 #: `algofilters`, read here by the calm filter.
 calm_move = algofilters.calm_move
 
+#: The cointegration gate's test on the spread's 15-minute closes -
+#: measured in `algofilters`, read here by the gate.
+coint_test = algofilters.coint_test
+COINT_BAR_MIN = algofilters.COINT_BAR_MIN
 
-def judge_filters(p, md, stats, closes, cost_in, calm=None):
+
+def coint_state(p, coint):
+    """PASS, FAIL, or None while the gate is not measured."""
+    t = (coint or {}).get('t')
+    if t is None:
+        return None
+    hl = coint.get('half_life_h')
+    return ('PASS' if t < p['coint_adf'] and hl is not None
+            and hl <= p['coint_hl_max_h'] else 'FAIL')
+
+
+def judge_filters(p, md, stats, closes, cost_in, calm=None, coint=None):
     """The filters' readings for the panel, and the entry check.
 
     Read at the z an entry would be taken at for the panel, so its
@@ -772,7 +787,9 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
     judges exactly what the live one would.
 
     `calm` is the legs' ratio move (`calm_move`), read by the caller off
-    the legs' own history - None while it is not measured.
+    the legs' own history - None while it is not measured. `coint` is
+    the cointegration gate's test (`coint_test`), read the same way; it
+    is always shown and holds an entry back only with `coint_on`.
     """
     cost_in = cost_in or {}
     qty = p['algo_qty']
@@ -841,6 +858,18 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
                         f"each other in {p['calm_days']:g} days (limit "
                         f"{p['calm_pct']:g}%) — no new trade until it "
                         f"calms")
+        if p['coint_on']:
+            state = coint_state(p, coint)
+            if state is None:
+                return (f"cointegration gate: the {p['coint_days']:g}-day "
+                        f"test is not measured yet")
+            if state == 'FAIL':
+                hl = coint.get('half_life_h')
+                return (f"cointegration gate: t {coint['t']:.2f} (needs "
+                        f"below {p['coint_adf']:g}), half-life "
+                        + ('none' if hl is None else f"{hl:.1f} h")
+                        + f" (at most {p['coint_hl_max_h']:g} h) over "
+                        f"{p['coint_days']:g} days — no new trade")
         if p['prob_on']:
             verdict = prob_at(z)
             if not verdict['ok']:
@@ -886,6 +915,13 @@ def judge_filters(p, md, stats, closes, cost_in, calm=None):
                            else ('MOVING' if abs(calm['moved_pct'])
                                  >= p['calm_pct'] else 'CALM')),
                  'note': (calm or {}).get('note')},
+        'coint': {'on': p['coint_on'], 't': (coint or {}).get('t'),
+                  'half_life_h': (coint or {}).get('half_life_h'),
+                  'limit_t': p['coint_adf'],
+                  'limit_hl_h': p['coint_hl_max_h'],
+                  'days': p['coint_days'], 'state': coint_state(p, coint),
+                  'now_at': (coint or {}).get('now_at'),
+                  'note': (coint or {}).get('note')},
         'half_life_candles': hl_candles,
         'half_life_minutes': hl_minutes,
         'half_life_band': [p['half_life_min_min'],

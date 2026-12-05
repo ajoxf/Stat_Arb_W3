@@ -825,6 +825,16 @@
           <label class="lsf" title="How far back the calm filter measures the legs' ratio move, in days (at most 30).">
             <span>Calm lookback (days)</span>
             <input class="ls-az-calm-days" type="number" min="1" max="30" step="1"></label>
+          <label class="lsf check-row" title="Cointegration gate: over the lookback's 15-minute closes of the spread, an ADF test asks whether it really comes back to its mean (t below this: -2.86 is 95 % confidence) and how fast (the half-life below). Always measured and shown on the Coint chip. Ticked, it BLOCKS new entries on either side while the test fails or is not measured yet; unticked, it only shows. Exits are never held back.">
+            <span>Coint block (t)</span>
+            <input type="checkbox" class="ls-az-coint-on">
+            <input class="ls-az-coint-adf" type="number" max="-0.5" step="0.01"></label>
+          <label class="lsf" title="The cointegration gate passes only when the spread's half-life - how long it takes to close half a gap to its mean - is at most this many hours.">
+            <span>Coint max HL (h)</span>
+            <input class="ls-az-coint-hl" type="number" min="1" step="1"></label>
+          <label class="lsf" title="How far back the cointegration gate tests the spread, in days (at most 30).">
+            <span>Coint days</span>
+            <input class="ls-az-coint-days" type="number" min="1" max="30" step="1"></label>
           <label class="lsf" title="No entry when the spread reverts faster than this (minutes) — noise. 0 = off.">
             <span>Half-life min (min)</span>
             <input class="ls-az-hl-min" type="number" min="0" step="1"></label>

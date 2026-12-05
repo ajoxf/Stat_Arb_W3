@@ -256,3 +256,67 @@ def calm_move(bars_a, bars_b, days, offset_a=0.0, offset_b=0.0):
         return None                      # a gap: no bar near `days` ago
     moved = 100.0 * math.log((a[now] / b[now]) / (a[then] / b[then]))
     return {'moved_pct': moved, 'then_at': then, 'now_at': now}
+
+
+#: The cointegration gate reads 15-minute bars of each leg.
+COINT_BAR_MIN = 15
+
+
+def coint_test(bars_a, bars_b, beta, days, offset_a=0.0, offset_b=0.0,
+               bar_min=COINT_BAR_MIN):
+    """Is the spread (B - beta x A) mean-reverting over the last `days`?
+
+    An ADF test with a constant and no lags on the CLOSED bars both legs
+    have: the change in the spread regressed on its last level,
+    ds = a + b x s(prev). `t` is b over its standard error - the more
+    negative, the stronger the pull back to the mean (-2.86 is 95 %
+    confidence it is real). `half_life_h` is how long the spread takes
+    to close half a gap, -ln 2 / ln(1 + b) bars, in hours; None when it
+    is not pulled back at all.
+
+    `bars_*` are `broker.rates` bars, oldest first, the forming one
+    last, each moved to UTC by its own broker's offset and matched on
+    their time. Returns {'t', 'half_life_h', 'bars', 'then_at',
+    'now_at'}, or None when the two legs do not reach back `days` -
+    unmeasured is not a pass.
+    """
+    if offset_a is None or offset_b is None or not beta:
+        return None
+    step = int(bar_min) * 60
+
+    def closed(bars, offset):
+        out = {}
+        for bar in (bars or ())[:-1]:            # the last one is forming
+            close = bar.get('close') if isinstance(bar, dict) else None
+            if not close or close <= 0:
+                continue
+            at = int((float(bar['time']) - float(offset)) // step) * step
+            out[at] = float(close)
+        return out
+
+    a, b = closed(bars_a, offset_a), closed(bars_b, offset_b)
+    common = sorted(set(a) & set(b))
+    if len(common) < 3:
+        return None
+    now = common[-1]
+    start = now - float(days) * 86400.0
+    if common[0] > start + 6 * 3600:
+        return None                     # the history does not reach back
+    times = [t for t in common if t >= start]
+    s = [b[t] - float(beta) * a[t] for t in times]
+    n = len(s) - 1
+    if n < 20:
+        return None
+    x, y = s[:-1], [s[i + 1] - s[i] for i in range(n)]
+    mx, my = sum(x) / n, sum(y) / n
+    sxx = sum((v - mx) ** 2 for v in x)
+    if sxx <= 0:
+        return None
+    slope = sum((xv - mx) * (yv - my) for xv, yv in zip(x, y)) / sxx
+    resid = sum((yv - my - slope * (xv - mx)) ** 2 for xv, yv in zip(x, y))
+    se = math.sqrt(resid / (n - 2) / sxx) if n > 2 else 0.0
+    t = slope / se if se > 0 else None
+    half_life = (-math.log(2.0) / math.log(1.0 + slope) * step / 3600.0
+                 if -1.0 < slope < 0.0 else None)
+    return {'t': t, 'half_life_h': half_life, 'bars': len(s),
+            'then_at': times[0], 'now_at': now}
