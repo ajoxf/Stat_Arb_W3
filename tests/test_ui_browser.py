@@ -5162,6 +5162,9 @@ def test_in_a_position_the_Algo_window_shows_entry_legs_levels_and_the_bar(
         text = page.text_content('.window.algowin .aw-signal')
         assert 'LONG' in text and 'TP 59.31' in text and 'SL 58.91' in text
         assert '4351.10' in text and '4351.40' in text      # leg B fill/now
+        # The move beside it, in price and in %: +0.30 on 4351.10.
+        assert '(+0.30, +0.01%)' in text, text
+        assert '(+0.20, +0.00%)' in text, text               # leg A
         assert '50% to TP' in text
         publisher.algo_block = _algo_block(state='WATCHING', signal=None)
         publisher.publish()

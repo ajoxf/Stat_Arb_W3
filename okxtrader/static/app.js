@@ -5493,8 +5493,12 @@
                   fmt(entry, 2) + (first.combined ? ' avg' : '') +
                   ' \u2192 ' + fmt(now, 2) +
                   (change === null ? '' : ' <small>(' +
-                    (change > 0 ? '+' : '') + fmt(change, 2) + ')</small>'),
-                  '', 'the leg\u2019s fill \u2192 the price it would close at now',
+                    (change > 0 ? '+' : '') + fmt(change, 2) +
+                    (entry ? ', ' + (change > 0 ? '+' : '') +
+                      fmt(change / entry * 100, 2) + '%' : '') +
+                    ')</small>'),
+                  '', 'the leg\u2019s fill \u2192 the price it would close at '
+                  + 'now, and the move in price and %',
                   true);
       }
       html += '<div class="aw-grid">' +
