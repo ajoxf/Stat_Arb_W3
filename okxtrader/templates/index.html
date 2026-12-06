@@ -396,10 +396,10 @@
       </div>
       <span class="ours" title="Where the two terminals publish session figures, H/L/O are the LEGS' own — B − β × A, the same convention as every other price here. Where they do not, they are our own mid series since this process started, and this badge says so.">ours</span>
     </div>
-    <!-- Algo or Manual, never both: while this ladder's Algo is LIVE
-         the order controls are off, and the ladder SAYS so rather
-         than letting a click fail afterwards. -->
-    <div class="algo-lock" hidden>ALGO LIVE — manual orders are off on this ladder. CLOSE ALL and Close @ LMT still close. Turn the Algo off in the title bar to trade by hand.</div>
+    <!-- While this ladder's Algo is LIVE the ladder still trades by
+         hand, beside it; the strip says what a click can and cannot
+         close. -->
+    <div class="algo-lock" hidden>ALGO LIVE — you can trade by hand beside it. Your clicks never close the Algo's trade; CLOSE ALL and Close @ LMT close both.</div>
     <div class="body">
       <div class="rail">
         <!-- Which two accounts this ladder is routed across, with their
@@ -700,7 +700,7 @@
         <div class="ls-group">
           <h4>Algo <small class="ls-algo-state"></small></h4>
           <label class="lsf"
-                 title="Turn this ladder&#8217;s Algo on or off. Signals: it signals entries and watches YOUR position&#8217;s TP and SL, with an alert and a chime; it sends nothing and you trade on the ladder. LIVE: it trades this ladder by its rules, and manual orders on it are off. Fair spread: no Algo, the carry reading only.">
+                 title="Turn this ladder&#8217;s Algo on or off. Signals: it signals entries and watches YOUR position&#8217;s TP and SL, with an alert and a chime; it sends nothing and you trade on the ladder. LIVE: it trades this ladder by its rules; you can still trade by hand beside it, and it manages only its own trades. Fair spread: no Algo, the carry reading only.">
             <span>Algo</span>
             <select class="ls-algo">
               <option value="NONE">Off</option>

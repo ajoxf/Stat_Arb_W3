@@ -3683,7 +3683,8 @@
   }
 
   function algoTrades(row) {
-    /* This ladder's Algo is LIVE: it, and only it, places orders here. */
+    /* This ladder's Algo is LIVE: it places its own orders here, beside
+     * whatever the trader places by hand. */
     return !!(row && row.algo_on && row.algo_mode === 'LIVE');
   }
 
@@ -3692,12 +3693,6 @@
     // Every manual order on the screen comes through here — the grid,
     // BUY/SELL, the B and S keys and the Market Grid. The ENGINE refuses
     // it too; this only saves sending what will be refused.
-    if (algoTrades(pair)) {
-      toast((pair.name || key) + ': the Algo is trading this ladder ' +
-            '(LIVE) — manual orders are off. CLOSE ALL still closes; ' +
-            'turn the Algo off in the title bar to trade by hand.');
-      return;
-    }
     var armed = armedFor(key, side);
     var quantity = armed || pair.default_quantity;
     var payload = {pair: key, side: side, level: level};
@@ -3975,8 +3970,9 @@
       : (dry ? 'ALGO SIGNALS' : 'ALGO OFF');
     button.className = 'algo-btn ' + (live ? 'live' : (dry ? 'dry' : 'off'));
     button.title = live
-      ? 'The Algo is TRADING this ladder — manual orders here are off; '
-        + 'CLOSE ALL still closes. Click to change.'
+      ? 'The Algo is TRADING this ladder. You can still trade by hand '
+        + 'beside it: your clicks never close the Algo\u2019s trade, and '
+        + 'CLOSE ALL closes both. Click to change.'
       : dry ? 'Signals: the Algo signals and watches your position\u2019s '
           + 'TP and SL; you trade on this ladder, nothing is sent. '
           + 'Click to change.'
@@ -4024,8 +4020,9 @@
       ask('Algo LIVE on ' + key + '?',
           'The Algo will send REAL orders to both accounts on this ladder: '
           + 'MARKET in when the spread stretches past its band, out at the '
-          + 'take-profit or the stop loss. Manual orders on this ladder are '
-          + 'OFF while it runs; CLOSE ALL and the positions list still close.',
+          + 'take-profit or the stop loss. You can still trade by hand '
+          + 'beside it: your clicks never close the Algo\u2019s trade, and the '
+          + 'Algo never manages yours. CLOSE ALL closes both.',
           'Go LIVE', function () {
             setAlgo(key, choice, Object.assign({}, extra, {confirmed: true}));
           });
@@ -4573,16 +4570,15 @@
     }
     node.classList.toggle('mode-market', row.order_type === 'MARKET');
     node.classList.toggle('inactive', state.active !== panelId('ladder', key));
-    // Algo LIVE: the ways IN are off and say why; the ways OUT stay.
+    // Algo LIVE: the ladder still trades by hand, beside it. The strip
+    // says so - your clicks never close the Algo's trade, CLOSE ALL
+    // closes both.
     var algoLive = algoTrades(row);
-    node.classList.toggle('algo-live', algoLive);
     var lockNote = node.querySelector('.algo-lock');
-    if (lockNote) { lockNote.hidden = !algoLive; }
-    node.querySelectorAll('.buy-touch, .sell-touch, .keypad button, ' +
-                          '.qty-box, .usd-keypad button, .usd-box')
-      .forEach(function (control) {
-      control.disabled = algoLive;
-    });
+    if (lockNote) {
+      lockNote.hidden = !algoLive;
+      lockNote.classList.add('beside');
+    }
     node.querySelector('.title').textContent = row.name || key;
     node.querySelector('.route').textContent =
       (row.account_a || '?') + ' → ' + (row.account_b || '?');
@@ -4715,7 +4711,7 @@
     node.querySelectorAll('.keypad .qty').forEach(function (button) {
       var size = Number(button.dataset.qty);
       var beyond = cap !== null && button.dataset.qty && size > cap;
-      button.disabled = !!beyond || algoTrades(row);
+      button.disabled = !!beyond;
       button.title = beyond
         ? 'Qty ' + size + ' is over what this pair can trade — it tops '
           + 'out at ' + cap
@@ -5396,7 +5392,7 @@
     mode.textContent = live ? 'LIVE' : 'SIGNALS';
     mode.className = 'aw-mode ' + (live ? 'live' : 'dry');
     mode.title = live
-      ? 'the Algo TRADES this ladder — manual orders on it are off'
+      ? 'the Algo TRADES this ladder — manual trades beside it are yours'
       : 'Signals: the Algo signals, you trade — nothing is sent';
     var market = row.market || {};
     var entryZ = params.entry_z;
@@ -5833,7 +5829,7 @@
     node.querySelectorAll('.keypad .qty').forEach(function (button) {
       var size = Number(button.dataset.qty);
       var beyond = cap !== null && button.dataset.qty && size > cap;
-      button.disabled = !!beyond || algoTrades(row);
+      button.disabled = !!beyond;
       button.title = beyond
         ? 'Qty ' + size + ' is over what this pair can trade — it tops '
           + 'out at ' + cap

@@ -66,7 +66,7 @@ ALGOS = (NONE, FAIR_SPREAD, ALGO)
 #: How the Algo's intents are handled. DRY_RUN records and shows them
 #: and sends nothing. LIVE also sends them: MARKET both legs to enter,
 #: closes by TICKET to exit. LIVE is confirmed every time it is switched
-#: on, and while it is on the ladder takes no new MANUAL orders.
+#: on. Manual trades may sit beside it; it manages only its own.
 DRY_RUN = 'DRY_RUN'
 LIVE = 'LIVE'
 MODES = (DRY_RUN, LIVE)

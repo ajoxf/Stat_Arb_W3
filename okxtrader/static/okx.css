@@ -497,3 +497,7 @@
 .nb-box .fd-head b { white-space: nowrap; }
 .nb-foot .nb-del-yes { background: #b42318; border-color: #b42318; color: #fff; }
 .nb-ask { color: #b42318; font-weight: 600; font-size: 12px; }
+
+/* Algo LIVE beside manual trading: the ladder strip is a note, not a
+   lock - the ladder still takes clicks. */
+.algo-lock.beside { background: #1f5f8b; font-weight: 600; }

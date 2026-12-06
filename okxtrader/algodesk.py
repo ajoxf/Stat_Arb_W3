@@ -16,11 +16,11 @@ Rules this module keeps:
 - **The switch is per ladder, in memory, and OFF at every start.** It
   is never written to the config: an algo nobody turned on today is an
   algo nobody is watching.
-- **Algo or Manual, never both.** `manual_order_refusal` is what the
-  click path consults: while a ladder's Algo is LIVE, a NEW manual
-  order on it is refused in words. In DRY_RUN it refuses nothing. A
-  close is never refused here — CLOSE ALL, flatten and closing a
-  position by hand do not come through it.
+- **A manual trade may sit beside a LIVE Algo.** Clicks on the ladder
+  are taken while the Algo is LIVE. LIVE manages only the trades it
+  opened (`observe`): it never exits, adds to or counts a manual one.
+  A manual opposite click covers manual positions only
+  (`Book.positions_to_reduce`); CLOSE ALL closes everything.
 - **The day's limits** — trades, a losing run, the money lost — stop
   ENTRIES for the rest of the broker's day and say which. Exits carry
   on whatever is hit.
@@ -291,21 +291,6 @@ class AlgoDesk:
                 logging.error('could not clear the warm-up: %s', e)
         return {'ok': True, 'pair': key, 'on': False}
 
-    def manual_order_refusal(self, key):
-        """Why a NEW manual order on this ladder is refused, or None.
-
-        "Algo or Manual, never both", enforced on the ORDER PATH — not
-        only on the screen, where a keyboard shortcut or a second
-        browser would walk round it. Only LIVE refuses: in DRY_RUN the
-        Algo sends nothing and the trader keeps the ladder.
-        """
-        run = self._runs.get(key)
-        if run is None or run.mode != algo_module.LIVE:
-            return None
-        return ('the Algo is trading this ladder (LIVE) — manual orders are '
-                'off. CLOSE ALL and the positions list still close; turn the '
-                'Algo off to trade by hand.')
-
     def adopt(self, key, position_id):
         """A LIVE entry that filled later (the W3 maker fill) is this
         ladder's Algo's position, exactly as one booked on the spot -
@@ -419,6 +404,14 @@ class AlgoDesk:
         filters['ready'] = bool(filters['ready'] and gates['warmup']['done'])
         filters['warmup'] = gates['warmup']
         gates['entry_check'] = check
+        if run.mode == algo_module.LIVE:
+            # LIVE manages ITS OWN trades only - those it owns
+            # (`run.mine`: its entries, its maker fills, and what it
+            # adopted going LIVE). A manual trade beside it on the same
+            # ladder is the trader's: the Algo neither exits it, nor
+            # adds to it, nor counts it as the trade it holds.
+            positions = [p for p in positions or ()
+                         if p.get('position_id') in run.mine]
         body = run.signal.evaluate(now, md, stats, positions, gates)
         body['filters'] = filters
         body['atr'] = self.atr(pair.key, params['atr_period'])

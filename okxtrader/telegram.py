@@ -1796,7 +1796,7 @@ class Bot:
                          ('Signals', 'the Algo signals, you trade; '
                                      'it sends nothing'),
                          ('LIVE', 'trades both accounts on this '
-                                  'ladder; manual orders on it are off')]))
+                                  'ladder; manual trades beside it stay yours')]))
 
         def label(mode, word):
             return word + (' (current)' if current == mode else '')
@@ -1819,8 +1819,8 @@ class Bot:
             text = (f'<b>Switch {name} to LIVE?</b>\n\nThe Algo will send '
                     f'REAL orders to both accounts on this ladder: MARKET in '
                     f'when the spread stretches past its band, out at the '
-                    f'take-profit or the stop loss. Manual orders on this '
-                    f'ladder are off while it runs.')
+                    f'take-profit or the stop loss. Manual trades beside it '
+                    f'stay yours: the Algo never manages them.')
             return self.show(chat, message_id, text, [
                 [('Continue', 'algo_live_again', (key,)),
                  ('Cancel', 'algo_pair', (key,))]])

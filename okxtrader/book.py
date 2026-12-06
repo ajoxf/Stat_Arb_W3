@@ -10,7 +10,8 @@ is a VIEW over them, computed here, never a replacement for them.
 from collections import defaultdict
 
 from . import sizing
-from .models import (OrderState, SpreadSide, SyntheticOrder)
+from .models import (ALGO_SOURCE, MANUAL, OrderState, SpreadSide,
+                     SyntheticOrder)
 
 
 def _side_value(side):
@@ -210,8 +211,14 @@ class Book:
         want = _side_value(side)
         if want is None:
             return []
+        # THE ALGO'S POSITIONS ARE NOT A CLICK'S TO CLOSE. A manual
+        # trade may sit beside a LIVE Algo on the same ladder; the
+        # trader's opposite click covers THEIR positions only, and the
+        # Algo's trade is closed by the Algo, its own Close button, or
+        # CLOSE ALL - never by being the oldest ticket in the way.
         opposite = [p for p in self.positions(pair_key)
                     if _side_value(p.side) not in (None, want)
+                    and getattr(p, 'source', MANUAL) != ALGO_SOURCE
                     and (exclude is None or p.position_id != exclude)]
         opposite.sort(key=lambda p: (p.opened_at or 0, str(p.position_id)))
         picked = []
