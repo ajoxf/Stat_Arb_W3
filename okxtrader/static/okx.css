@@ -508,3 +508,12 @@ tr.parked td { background: rgba(31, 95, 139, 0.18); }
   border-radius: 3px; background: #1f5f8b; color: #fff;
   font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
 .btn.park-position { margin-right: 2px; }
+
+/* WHO put a trade on: the Algo or the trader. */
+.who-tag { display: inline-block; padding: 0 5px; border-radius: 3px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  line-height: 15px; }
+.who-tag.who-algo { background: #6a3fb5; color: #fff; }
+.who-tag.who-manual { background: #d8d2c4; color: #333;
+  border: 1px solid #a9a090; }
+.an-who-bar { margin: 4px 0 6px; }

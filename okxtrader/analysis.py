@@ -735,6 +735,9 @@ def journal(positions, entry_z=None, exit_z=None, capital=0.0,
             'pair_key': row.get('pair_key'), 'side': row.get('side'),
             'quantity': row.get('quantity'),
             'source': row.get('source') or 'MANUAL',
+            # A position that was PARKED (left open out of the Algo's way)
+            # says so in the journal too.
+            'parked': bool(row.get('parked')),
             'opened_at': opened, 'closed_at': row.get('closed_at'),
             'held_sec': (None if opened is None
                          else row['closed_at'] - opened),

@@ -46,6 +46,9 @@
     // NET P&L on the Analysis tab and its report: 'show', 'mask' (the
     // column is there, the dollars are dots) or 'hide' (left out). The
     // percentages stay. Per browser.
+    //: The journal shows every trade, the Algo's only, or the manual
+    //: ones only ('' / 'ALGO' / 'MANUAL').
+    analysisWho: '',
     analysisPnl: (function () {
       try {
         return window.localStorage.getItem('okxtrader.analysisPnl') || 'show';
@@ -6780,6 +6783,10 @@
           mirrorFilter()[e.target.dataset.key] = e.target.value;
           render();
         }
+        if (e.target.classList.contains('an-who')) {
+          state.analysisWho = e.target.value;
+          render();
+        }
         if (e.target.classList.contains('an-pnl')) {
           state.analysisPnl = e.target.value;
           try {
@@ -7043,6 +7050,7 @@
 
   function positionsTable() {
     var html = '<table><thead><tr><th>Pair</th><th>Side</th><th>Net</th>' +
+      '<th title="who put it on: the Algo (LIVE) or you, by hand">Who</th>' +
       '<th title="how long the position has been open, from its entry">In position</th>' +
       '<th>Avg entry</th><th>Mark</th>' +
       '<th title="points the spread has moved in your favour, entry to ' +
@@ -7063,12 +7071,9 @@
       html += '<td>' + (row.name || key) + '</td>';
       //: PARKED: left open beside the Algo's signals and out of their
       //: way. Only its own take-profit, its Flatten or CLOSE ALL close it.
-      html += '<td>' + position.side + (position.parked
-        ? ' <span class="parked-tag" title="Parked: the Algo ignores it ' +
-          'and signals fresh trades beside it; your opposite clicks never ' +
-          'close it. The desk closes it at its own take-profit, or you ' +
-          'do with Flatten or CLOSE ALL.">PARKED</span>' : '') + '</td>';
+      html += '<td>' + position.side + '</td>';
       html += '<td>' + qty(position.quantity) + '</td>';
+      html += '<td class="who-cell">' + whoTag(position) + '</td>';
       html += '<td class="in-position" title="opened ' +
         (position.opened_at ? new Date(position.opened_at * 1000)
           .toLocaleString() : DASH) + '">' + inPosition(position) +
@@ -7129,11 +7134,11 @@
         (position.parked ? 'Unpark' : 'Park') + '</button> ' +
         '<button class="btn close-position">Flatten</button></td>';
       html += '</tr>';
-      html += '<tr class="detail"><td colspan="17">' +
+      html += '<tr class="detail"><td colspan="18">' +
         legDetail(position.leg_a, 'A') + ' &nbsp; ' +
         legDetail(position.leg_b, 'B') + '</td></tr>';
     });
-    if (!any) { html += '<tr><td colspan="17">nothing open</td></tr>'; }
+    if (!any) { html += '<tr><td colspan="18">nothing open</td></tr>'; }
     html += '</tbody></table>';
     html += accountReconciliation();
     return html;
@@ -8672,6 +8677,20 @@ function anHeld(seconds) {
       escapeHtml(x.gap_word || '') + '</span>';
   }
 
+  //: WHO PUT THE TRADE ON, as a tag that cannot be missed down a long
+  //: table: ALGO or MANUAL, and PARKED beside it for a position that
+  //: was parked. The position id is on hover, to find it in the record.
+  function whoTag(row) {
+    var algo = row.source === 'ALGO';
+    return '<span class="who-tag ' + (algo ? 'who-algo' : 'who-manual') +
+      '" title="' + (algo ? 'Put on by the Algo (LIVE)'
+        : 'Put on by hand') + (row.position_id ? ' \u00b7 position ' +
+        escapeHtml(String(row.position_id)) : '') + '">' +
+      (algo ? 'ALGO' : 'MANUAL') + '</span>' + (row.parked
+      ? ' <span class="parked-tag" title="Parked: left open, out of the ' +
+        'Algo\u2019s way">PARKED</span>' : '');
+  }
+
   function anSide(side) {
     return side === 'SELL' ? 'H to L'
       : (side === 'BUY' ? 'L to H' : (side || DASH));
@@ -9356,8 +9375,24 @@ function anHeld(seconds) {
     // fine for one trade and not at all for forty: a journal is a
     // table, and a number worth printing is worth lining up down the
     // page where it can be compared with the one above it.
-    var trips = a.journal || [];
-    var total = trips.length ? trips[0].cum_pnl : null;
+    var allTrips = a.journal || [];
+    var total = allTrips.length ? allTrips[0].cum_pnl : null;
+    // ALGO AGAINST MANUAL, side by side, before the filter: the two
+    // are separate books and are reconciled separately.
+    function whoSplit(source) {
+      var rows = allTrips.filter(function (t) {
+        return (t.source === 'ALGO') === (source === 'ALGO');
+      });
+      var won = rows.filter(function (t) { return (t.pnl || 0) > 0; });
+      var net = rows.reduce(function (sum, t) {
+        return sum + (t.pnl || 0);
+      }, 0);
+      return {count: rows.length, won: won.length, net: net};
+    }
+    var who = state.analysisWho || '';
+    var trips = who ? allTrips.filter(function (t) {
+      return (t.source === 'ALGO') === (who === 'ALGO');
+    }) : allTrips;
     var pnlMode = state.analysisPnl || 'show';
     var pnlHidden = pnlMode === 'hide';
     // The money a trade made, as the Net P&L setting above shows it.
@@ -9371,6 +9406,19 @@ function anHeld(seconds) {
         ? ' \u00b7 OKX account: opening ' + pnlCash(acct.opening) +
           ' \u2192 now ' + pnlCash(acct.latest) + ' (OKX\u2019s ledger)'
         : '') + '</small></h4>' + reconcileHtml(acct.reconcile, pnlCash) +
+      '<div class="an-who-bar">Show <select class="an-who">' +
+      [['', 'every trade'], ['ALGO', 'Algo trades only'],
+       ['MANUAL', 'manual trades only']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (who === o[0]
+          ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select>' +
+      ['ALGO', 'MANUAL'].map(function (source) {
+        var sp = whoSplit(source);
+        return ' \u00b7 ' + whoTag({source: source}) + ' ' + sp.count +
+          ' trade' + (sp.count === 1 ? '' : 's') + ', ' + sp.won + ' won' +
+          (pnlHidden ? '' : ', net <span class="' + updown(sp.net) + '">' +
+            pnlCash(sp.net) + '</span>');
+      }).join('') + '</div>' +
       '<table class="an-table"><thead><tr><th title="Every closed trade on ' +
       'the desk\u2019s record, numbered in the order it closed \u2014 a ' +
       'trade keeps its number whatever this tab is showing">Trade no</th>' +
@@ -9433,7 +9481,7 @@ function anHeld(seconds) {
         : DASH) + '</td><td>' + anClock(t.closed_at) + '</td><td class="l">' +
         name(t.pair_key) + '</td><td class="l">' + anSide(t.side) +
         '</td><td class="l">' +
-        (t.source === 'ALGO' ? '<b>Algo</b>' : 'Manual') + '</td><td>' +
+        whoTag(t) + '</td><td>' +
         qty(t.quantity) + '</td><td>' + (t.margin ? (t.margin_estimated
           ? '~' : '') + money(t.margin) : DASH) + '</td><td>' +
         fmt(t.entry_z, 2) + ' → ' +

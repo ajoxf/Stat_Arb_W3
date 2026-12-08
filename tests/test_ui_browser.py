@@ -8307,3 +8307,92 @@ def test_a_parked_position_says_so_and_parks_and_unparks(page):
                       'window.fetch; }')
         page.paths['publisher'].positions = None
         page.paths['publisher'].publish()
+
+
+#: Two closed trades, one the Algo's (parked on the way) and one by hand.
+_WHO_JOURNAL = """() => {
+    const s = window.MT5Trader.state;
+    s.open = ['monitor:'];
+    s.monitorTab = 'analysis';
+    s.analysisWho = '';
+    function trip(id, source, pnl, cum, parked) {
+      return {position_id: id, pair_key: 'A|B', side: 'SELL',
+        closed_at: 1762600000, source: source, parked: parked,
+        quantity: 1.0, exit_reason: 'closed by trader', exit: {},
+        entry_spread: 71.0, exit_spread: 70.5, held_sec: 900,
+        leg_a: {side: 'BUY', entry: 101.1},
+        leg_b: {side: 'SELL', entry: 115.5}, pnl: pnl, cum_pnl: cum};
+    }
+    s.analysis = {ok: true, names: {'A|B': 'Oil basis'},
+      summary: {count: 2, closed: 2, net_pnl: 60.0, win_rate: 0.5,
+                wins: 1, losses: 1},
+      drawdown: {}, calibration: {}, shadow: {}, excursion: [],
+      signals: [],
+      journal: [trip('P2', 'MANUAL', -40.0, 60.0, false),
+                trip('P1', 'ALGO', 100.0, 100.0, true)]};
+    s.analysisAt = Date.now();
+    window.MT5Trader.render();
+}"""
+
+
+def test_the_journal_marks_who_traded_and_splits_algo_from_manual(page):
+    """Every closed trade carries an ALGO or MANUAL tag (and PARKED for
+    a parked one); a line sets the Algo's trades against the manual
+    ones, and the journal can be narrowed to either."""
+    page.errors.clear()
+    page.evaluate(_WHO_JOURNAL)
+    page.wait_for_selector('.monitor .analysis .who-tag', timeout=WAIT)
+    bar = page.text_content('.monitor .an-who-bar')
+    assert 'ALGO 1 trade, 1 won' in bar and 'MANUAL 1 trade, 0 won' in bar
+    rows = page.locator('.monitor .an-table tbody tr:has(.who-tag)')
+    assert rows.count() == 2
+    assert page.locator('.monitor .an-table .who-algo').count() == 1
+    assert page.locator('.monitor .an-table .who-manual').count() == 1
+    assert page.locator('.monitor .an-table .parked-tag').count() == 1
+    assert 'P1' in page.get_attribute('.monitor .an-table .who-algo',
+                                      'title')
+
+    page.select_option('.monitor .an-who', 'ALGO')
+    page.wait_for_function(
+        "() => document.querySelectorAll("
+        "'.monitor .an-table tbody tr .who-tag').length === 1",
+        timeout=WAIT)
+    assert page.locator('.monitor .an-table .who-manual').count() == 0
+    # The split still counts both: it is the whole record, side by side.
+    assert 'MANUAL 1 trade' in page.text_content('.monitor .an-who-bar')
+
+    page.select_option('.monitor .an-who', 'MANUAL')
+    page.wait_for_function(
+        "() => document.querySelectorAll('.monitor .an-table .who-algo')"
+        ".length === 0", timeout=WAIT)
+    page.select_option('.monitor .an-who', '')
+    assert page.errors == []
+
+
+def test_an_open_position_says_who_put_it_on(page):
+    rows = [
+        {'position_id': 'P1', 'side': 'SELL', 'quantity': 1,
+         'entry_spread': 59.11, 'spread_units': 10, 'order_type': 'MARKET',
+         'leg_a': None, 'leg_b': None, 'net_pnl': None, 'gross_pnl': None,
+         'closing_spread': None, 'source': 'ALGO'},
+        {'position_id': 'P2', 'side': 'SELL', 'quantity': 1,
+         'entry_spread': 59.31, 'spread_units': 10, 'order_type': 'MARKET',
+         'leg_a': None, 'leg_b': None, 'net_pnl': None, 'gross_pnl': None,
+         'closing_spread': None, 'source': 'MANUAL'}]
+    page.paths['publisher'].positions = rows
+    page.paths['publisher'].publish()
+    try:
+        page.evaluate("""() => {
+            const s = window.MT5Trader.state;
+            s.open = ['monitor:'];
+            s.monitorTab = 'positions';
+            window.MT5Trader.render();
+        }""")
+        page.wait_for_selector('tr[data-position="P1"] .who-algo',
+                               timeout=WAIT)
+        assert page.text_content('tr[data-position="P1"] .who-tag') == 'ALGO'
+        assert page.text_content(
+            'tr[data-position="P2"] .who-tag') == 'MANUAL'
+    finally:
+        page.paths['publisher'].positions = None
+        page.paths['publisher'].publish()
