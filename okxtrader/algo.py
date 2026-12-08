@@ -982,6 +982,23 @@ class AlgoSignal:
         if pause_sec:
             self._cooldown_until = now + float(pause_sec)
 
+    def forget(self, position_id):
+        """A position taken out of this Algo's sight without closing
+        (PARKED): it is no longer one it knows, so its going is not an
+        exit and starts no cooldown. An averaged row it was part of is
+        forgotten too - what is left of it is simply seen afresh."""
+        wanted = str(position_id)
+
+        def part_of(known):
+            text = str(known)
+            if text == wanted:
+                return True
+            return text.startswith('AVG:') and \
+                wanted in text[len('AVG:'):].split('+')
+        self._known = {k for k in self._known if not part_of(k)}
+        for known in [k for k in self._exits_live if part_of(k)]:
+            del self._exits_live[known]
+
     def exit_failed(self, position_id):
         """An exit that was sent and did not close: report it again, so
         it is retried. The desk paces the retries."""

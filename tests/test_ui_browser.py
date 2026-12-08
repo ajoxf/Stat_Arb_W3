@@ -8257,3 +8257,53 @@ def test_the_positions_tab_says_how_long_each_position_has_been_open(page):
         publisher.publish()
         page.evaluate("""() => { const s = window.MT5Trader.state;
             s.open = []; window.MT5Trader.render(); }""")
+
+
+def test_a_parked_position_says_so_and_parks_and_unparks(page):
+    """The positions list marks a PARKED position and offers Unpark on
+    it, Park on the others - each sends `park_position` for that row."""
+    rows = [
+        {'position_id': 'P1', 'side': 'SELL', 'quantity': 1,
+         'entry_spread': 59.11, 'spread_units': 10, 'order_type': 'MARKET',
+         'leg_a': None, 'leg_b': None, 'net_pnl': None, 'gross_pnl': None,
+         'closing_spread': None, 'parked': True},
+        {'position_id': 'P2', 'side': 'SELL', 'quantity': 1,
+         'entry_spread': 59.31, 'spread_units': 10, 'order_type': 'MARKET',
+         'leg_a': None, 'leg_b': None, 'net_pnl': None, 'gross_pnl': None,
+         'closing_spread': None, 'parked': False}]
+    page.paths['publisher'].positions = rows
+    page.paths['publisher'].publish()
+    try:
+        page.evaluate("""() => {
+            const s = window.MT5Trader.state;
+            s.open = ['monitor:'];
+            s.monitorTab = 'positions';
+            window.MT5Trader.render();
+        }""")
+        page.wait_for_selector('.monitor tr.parked[data-position="P1"]',
+                               timeout=WAIT)
+        assert page.text_content(
+            'tr[data-position="P1"] .parked-tag') == 'PARKED'
+        assert page.text_content(
+            'tr[data-position="P1"] .park-position') == 'Unpark'
+        assert page.text_content(
+            'tr[data-position="P2"] .park-position') == 'Park'
+        assert page.locator('tr[data-position="P2"] .parked-tag').count() == 0
+        assert page.is_enabled('tr[data-position="P1"] .close-position')
+
+        page.evaluate(SPY_ON_COMMANDS)
+        page.click('tr[data-position="P2"] .park-position')
+        page.wait_for_function(
+            "() => window.__commands.some(c => c.kind === 'park_position'"
+            " && c.payload.position_id === 'P2' && c.payload.parked)",
+            timeout=WAIT)
+        page.click('tr[data-position="P1"] .park-position')
+        page.wait_for_function(
+            "() => window.__commands.some(c => c.kind === 'park_position'"
+            " && c.payload.position_id === 'P1' && !c.payload.parked)",
+            timeout=WAIT)
+    finally:
+        page.evaluate('() => { window.fetch = window.__realFetch || '
+                      'window.fetch; }')
+        page.paths['publisher'].positions = None
+        page.paths['publisher'].publish()

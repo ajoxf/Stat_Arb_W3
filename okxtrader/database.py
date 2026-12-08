@@ -459,6 +459,8 @@ class Store:
         # MANUAL or ALGO. NULL on a row written before it existed, which
         # reads back as MANUAL: nothing traded by itself then either.
         ('positions', 'source', 'TEXT'),
+        # 1 for a PARKED position; NULL (not parked) on older rows.
+        ('positions', 'parked', 'INTEGER'),
         # The margin per spread frozen when the position was first
         # priced; NULL on older rows, which freeze on their next read.
         ('positions', 'entry_margin', 'REAL'),
@@ -542,9 +544,9 @@ class Store:
                     closed_at, close_reason, realized_pnl, entry_slippage,
                     exit_slippage, click_to_on_ms, naked_ms, leg_a, leg_b,
                     source, entry_margin, peak_pnl, peak_min, trough_pnl,
-                    trough_min, entry_atr, exit_levels)
+                    trough_min, entry_atr, exit_levels, parked)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
-                           ?)""",
+                           ?,?)""",
                 (row['position_id'], row['pair_key'], row['side'],
                  row['quantity'], row['entry_spread'], row['exit_spread'],
                  row['spread_units'], row['order_type'], row['opened_at'],
@@ -557,7 +559,8 @@ class Store:
                  row.get('trough_pnl'), row.get('trough_min'),
                  row.get('entry_atr'),
                  json.dumps(row['exit_levels'])
-                 if row.get('exit_levels') else None))
+                 if row.get('exit_levels') else None,
+                 1 if row.get('parked') else None))
         return position
 
     def remember_tickets(self, rows):
@@ -1270,4 +1273,5 @@ def _position_row(row):
             logging.error('position %s has an unreadable %s',
                           data.get('position_id'), leg)
             data[leg] = None
+    data['parked'] = bool(data.get('parked'))
     return data

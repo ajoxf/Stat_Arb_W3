@@ -327,6 +327,16 @@ class AlgoDesk:
         if run is not None:
             run.signal.exit_failed(position_id)
 
+    def forget(self, key, position_id):
+        """A position PARKED out of this ladder's Algo's sight: no
+        longer its to manage, and its going is no exit - nothing is
+        scored and no cooldown starts."""
+        run = self._runs.get(key)
+        if run is not None:
+            run.mine.discard(position_id)
+            run.retry.pop(position_id, None)
+            run.signal.forget(position_id)
+
     def owned(self, key):
         """The position ids this ladder's Algo owns now."""
         run = self._runs.get(key)

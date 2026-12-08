@@ -501,3 +501,10 @@
 /* Algo LIVE beside manual trading: the ladder strip is a note, not a
    lock - the ladder still takes clicks. */
 .algo-lock.beside { background: #1f5f8b; font-weight: 600; }
+
+/* A PARKED position: left open beside the Algo's signals. */
+tr.parked td { background: rgba(31, 95, 139, 0.18); }
+.parked-tag { display: inline-block; margin-left: 4px; padding: 0 4px;
+  border-radius: 3px; background: #1f5f8b; color: #fff;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
+.btn.park-position { margin-right: 2px; }

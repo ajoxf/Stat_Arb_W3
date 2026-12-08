@@ -7058,9 +7058,16 @@
     var any = false;
     eachPosition(function (key, row, position) {
       any = true;
-      html += '<tr data-position="' + position.position_id + '">';
+      html += '<tr data-position="' + position.position_id + '"' +
+        (position.parked ? ' class="parked"' : '') + '>';
       html += '<td>' + (row.name || key) + '</td>';
-      html += '<td>' + position.side + '</td>';
+      //: PARKED: left open beside the Algo's signals and out of their
+      //: way. Only its own take-profit, its Flatten or CLOSE ALL close it.
+      html += '<td>' + position.side + (position.parked
+        ? ' <span class="parked-tag" title="Parked: the Algo ignores it ' +
+          'and signals fresh trades beside it; your opposite clicks never ' +
+          'close it. The desk closes it at its own take-profit, or you ' +
+          'do with Flatten or CLOSE ALL.">PARKED</span>' : '') + '</td>';
       html += '<td>' + qty(position.quantity) + '</td>';
       html += '<td class="in-position" title="opened ' +
         (position.opened_at ? new Date(position.opened_at * 1000)
@@ -7114,7 +7121,13 @@
             : Math.round(position.naked_ms) + 'ms')) + '</td>';
       html += '<td>' + legText(position.leg_a) + ' / ' +
         legText(position.leg_b) + '</td>';
-      html += '<td><button class="btn close-position">Flatten</button></td>';
+      html += '<td><button class="btn park-position" title="' +
+        (position.parked
+          ? 'Unpark: an ordinary manual position again'
+          : 'Park: keep it open, out of the Algo\u2019s way, closing ' +
+            'only at its own take-profit') + '">' +
+        (position.parked ? 'Unpark' : 'Park') + '</button> ' +
+        '<button class="btn close-position">Flatten</button></td>';
       html += '</tr>';
       html += '<tr class="detail"><td colspan="17">' +
         legDetail(position.leg_a, 'A') + ' &nbsp; ' +
@@ -10183,7 +10196,10 @@ function anHeld(seconds) {
                         });
                  });
     }
-    if (button.classList.contains('close-position')) {
+    if (button.classList.contains('park-position')) {
+      send('park_position', {position_id: row.dataset.position,
+                             parked: !row.classList.contains('parked')});
+    } else if (button.classList.contains('close-position')) {
       send('close_position', {position_id: row.dataset.position});
     } else if (button.classList.contains('cancel-order')) {
       send('cancel_order', {order_id: row.dataset.order});

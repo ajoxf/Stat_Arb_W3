@@ -287,6 +287,12 @@ class SpreadPosition:
         #: stored from now, so when execution arrives an algo re-adopts
         #: only what IT opened after a restart, and never a trader's.
         self.source = MANUAL
+        #: PARKED: left open and out of the way. The Algo neither
+        #: manages it nor lets it hold back a fresh signal, a manual
+        #: opposite click never closes it, and the desk closes it only
+        #: at its own take-profit - or the trader does, with its own
+        #: Flatten, CLOSE ALL, or by unparking it.
+        self.parked = False
         #: The margin ONE spread tied up, read once — the first time this
         #: position is priced after its fill — and kept. TP and SL are a
         #: % of it, so they stay where they were set instead of drifting
@@ -425,6 +431,7 @@ class SpreadPosition:
             'recovered': self.recovered,
             'confirmed': self.confirmed,
             'source': self.source,
+            'parked': self.parked,
             'entry_margin': self.entry_margin,
             'entry_margin_source': self.entry_margin_source,
             'exit_sent_at': self.exit_sent_at,
@@ -462,6 +469,7 @@ class SpreadPosition:
         position.click_to_on_ms = raw.get('click_to_on_ms')
         position.naked_ms = raw.get('naked_ms')
         position.source = raw.get('source') or MANUAL
+        position.parked = bool(raw.get('parked'))
         position.entry_margin = raw.get('entry_margin')
         position.entry_margin_source = raw.get('entry_margin_source')
         position.exit_sent_at = raw.get('exit_sent_at')

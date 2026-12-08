@@ -215,10 +215,12 @@ class Book:
         # trade may sit beside a LIVE Algo on the same ladder; the
         # trader's opposite click covers THEIR positions only, and the
         # Algo's trade is closed by the Algo, its own Close button, or
-        # CLOSE ALL - never by being the oldest ticket in the way.
+        # CLOSE ALL - never by being the oldest ticket in the way. A
+        # PARKED position likewise: its own Flatten or CLOSE ALL.
         opposite = [p for p in self.positions(pair_key)
                     if _side_value(p.side) not in (None, want)
                     and getattr(p, 'source', MANUAL) != ALGO_SOURCE
+                    and not getattr(p, 'parked', False)
                     and (exclude is None or p.position_id != exclude)]
         opposite.sort(key=lambda p: (p.opened_at or 0, str(p.position_id)))
         picked = []

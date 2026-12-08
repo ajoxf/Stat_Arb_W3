@@ -273,6 +273,11 @@ class CommandRunner:
         self.coordinator.remember(position)
         return result
 
+    def _do_park_position(self, payload):
+        """Park (or, with parked false, unpark) one position."""
+        return self.coordinator.park_position(
+            payload['position_id'], payload.get('parked', True) is not False)
+
     def _do_flatten_pair(self, payload):
         """Every position on one ladder, at market, by ticket."""
         key = payload['pair']

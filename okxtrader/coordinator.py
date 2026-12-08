@@ -138,6 +138,9 @@ class Coordinator:
         #: reads running now.
         self._coint = {}
         self._coint_busy = set()
+        #: position id -> True (a parked take-profit sent and working) or
+        #: when one last failed to go out (`_work_parked`).
+        self._parked_tp = {}
         #: Called with an account name to try, ONCE, to bring up a leg
         #: that was not there at startup. None = never retry (the
         #: tests, and anything driving the legs itself).
@@ -886,6 +889,7 @@ class Coordinator:
             self._algo_size_from_margin(pair)
             self.market[key] = md
             body = self._work_algo(pair, md)
+            self._work_parked(pair, md)
             self._track(pair, md, body)
             # LIMIT-mode orders are worked on the SAME pass that priced
             # them: a peg re-priced off a snapshot older than the one on
@@ -1279,7 +1283,8 @@ class Coordinator:
                     return dict(handed, pair=pair_key, algo=None)
             if chosen == algo_module.ALGO:
                 adopt = [p.position_id for p in self.book.positions(pair_key)
-                         if getattr(p, 'source', MANUAL) == ALGO_SOURCE]
+                         if getattr(p, 'source', MANUAL) == ALGO_SOURCE
+                         and not getattr(p, 'parked', False)]
                 answer = self.algos.turn_on(pair, mode, confirmed,
                                             adopt=adopt
                                             if mode == algo_module.LIVE
@@ -1534,8 +1539,10 @@ class Coordinator:
                              or ('ok' if (answer or {}).get('ok')
                                  else 'refused'))
 
-    def algo_exit(self, pair, position_id, reason):
-        """A LIVE Algo exit: close one position, both legs, by TICKET."""
+    def algo_exit(self, pair, position_id, reason, by='Algo'):
+        """A LIVE Algo exit: close one position, both legs, by TICKET.
+        `by` names who closed it in the close reason ('Parked' for a
+        parked position's own take-profit)."""
         with self.lock:
             position = self.book.position(position_id)
             if position is None or not position.is_open:
@@ -1578,11 +1585,85 @@ class Coordinator:
                                               closing=True)
             result = self.close(
                 pair, position, md,
-                f'Algo: {algo_module.EXIT_WORDS.get(reason, reason)}',
+                f'{by}: {algo_module.EXIT_WORDS.get(reason, reason)}',
                 maker=reason in self.MAKER_EXITS, level=level)
             self.remember(position)
             return {'ok': bool(result.get('ok')),
                     'reason': result.get('reason') or result.get('error')}
+
+    #: A parked take-profit that was sent and did not go out is tried
+    #: again after this long - never every poll.
+    PARKED_RETRY_SEC = 5.0
+
+    def park_position(self, position_id, parked=True):
+        """Park a position, or take it out of the park.
+
+        PARKED: it stays open, out of the way. The Algo neither manages
+        it nor counts it (so it signals fresh trades beside it), a
+        manual opposite click never closes it, and the desk closes it
+        only at its own take-profit (`_work_parked`). The trader closes
+        it with its own Flatten or CLOSE ALL whenever they like.
+        Who it belongs to does not change: an Algo trade stays the
+        Algo's (the Mirror keeps the followers' copies open) and,
+        unparked beside a LIVE Algo, goes back to being managed by it."""
+        with self.lock:
+            position = self.book.position(position_id)
+            if position is None or not position.is_open:
+                return {'ok': False, 'reason': 'no such open position'}
+            position.parked = bool(parked)
+            if parked:
+                self.algos.forget(position.pair_key, position_id)
+            elif (self.algos.mode(position.pair_key) == algo_module.LIVE
+                    and getattr(
+                        position, 'source', MANUAL) == ALGO_SOURCE):
+                self.algos.adopt(position.pair_key, position_id)
+            self._parked_tp.pop(position_id, None)
+            self.remember(position)
+            if self.store is not None:
+                try:
+                    self.store.event('park' if parked else 'unpark',
+                                     position.pair_key,
+                                     position_id=position_id)
+                except Exception as e:
+                    logging.error('could not record the park: %s', e)
+            logging.info('[%s] position %s %s', position.pair_key,
+                         position_id, 'parked' if parked else 'unparked')
+            return {'ok': True, 'position_id': position_id,
+                    'parked': position.parked}
+
+    def _work_parked(self, pair, md):
+        """Close each PARKED position of this ladder at its own
+        take-profit - the level the Algo would have closed it at, on the
+        same confirmed, maker-held close. Nothing else: no stop, no
+        signal. Once sent it is not sent again while it works; a close
+        that did not go out is retried every PARKED_RETRY_SEC."""
+        parked = [p for p in self.book.positions(pair.key)
+                  if getattr(p, 'parked', False)]
+        if not parked or not md or md.get('guard_reason'):
+            return
+        try:
+            rows = {r['position_id']: r
+                    for r in self._algo_positions(pair, md)}
+        except Exception as e:
+            logging.error('[%s] parked take-profit not priced: %s',
+                          pair.key, e)
+            return
+        now = self.clock()
+        for position in parked:
+            tp = (rows.get(position.position_id) or {}).get('tp')
+            closing = executable_spread(md, position.side, closing=True)
+            if tp is None or closing is None or not (
+                    closing >= tp if position.side is SpreadSide.BUY
+                    else closing <= tp):
+                continue
+            sent = self._parked_tp.get(position.position_id)
+            if sent is not None and (sent is True
+                                     or now - sent < self.PARKED_RETRY_SEC):
+                continue
+            answer = self.algo_exit(pair, position.position_id,
+                                    'PROFIT_TARGET', by='Parked')
+            self._parked_tp[position.position_id] = \
+                True if answer.get('ok') else now
 
     def _confirm_take_profit(self, pair, position, md):
         """(fresh market, None) when both legs, read again now, still
@@ -2256,7 +2337,11 @@ class Coordinator:
         if not self.algos.is_on(pair.key):
             return None
         try:
-            rows = self._algo_positions(pair, md)
+            # A PARKED position is out of the Algo's sight: it neither
+            # manages it nor counts it as the trade it holds, so fresh
+            # entries are signalled beside it (`park_position`).
+            rows = [r for r in self._algo_positions(pair, md)
+                    if not r.get('parked')]
             if self.algos.mode(pair.key) != algo_module.LIVE:
                 # SIGNALS: the trader's fills on one side are ONE
                 # position to read and to exit - one average, one
@@ -2385,6 +2470,7 @@ class Coordinator:
                          'age_sec': self.clock() - (position.opened_at
                                                     or self.clock()),
                          'break_even': be, 'tp': tp, 'sl': sl,
+                         'parked': bool(getattr(position, 'parked', False)),
                          'tp_money': worth(tp), 'sl_money': worth(sl),
                          'net_pnl': net_pnl, 'entry_atr': atr,
                          'notional': returns['notional'],
@@ -3441,10 +3527,13 @@ class Coordinator:
         same = [p for p in positions if p.side.value == want]
         # The Algo's opposite positions are not the click's to close
         # (`Book.positions_to_reduce`): they stay, and count as held.
-        algo_held = sum(1 for p in positions if p.side.value != want
-                        and getattr(p, 'source', MANUAL) == ALGO_SOURCE)
-        opposite = [p for p in positions if p.side.value != want
-                    and getattr(p, 'source', MANUAL) != ALGO_SOURCE]
+        def kept(p):              # never the click's to close
+            return (getattr(p, 'source', MANUAL) == ALGO_SOURCE
+                    or getattr(p, 'parked', False))
+        algo_held = sum(1 for p in positions
+                        if p.side.value != want and kept(p))
+        opposite = [p for p in positions
+                    if p.side.value != want and not kept(p)]
         stays = len(opposite) + algo_held
         if opposite and self.config.get('CLOSE_FIRST', True):
             # Reduce before opening: the click covers what is not
