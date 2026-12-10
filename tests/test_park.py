@@ -199,3 +199,41 @@ def test_parking_a_closed_or_unknown_position_is_refused(ready):
     coordinator = engine(config, legs)
     answer = coordinator.park_position('nope')
     assert answer['ok'] is False
+
+
+def test_a_parked_Algo_trade_is_never_averaged_with_the_Algos_new_one(
+        ready):
+    """The Algo averages its trade and its add into one set of levels.
+    A parked Algo trade on the same side is NOT part of it: averaged in,
+    the new trade took the parked one's far-away take-profit, and the
+    parked one would have closed at the average instead of its own."""
+    config, pair, legs = ready
+    coordinator = engine(config, legs)
+    live(coordinator, pair)
+    quote_b(legs, STRETCH)
+    coordinator.poll_once()
+    [first] = coordinator.book.positions(pair.key)
+    coordinator.poll_once()
+    md = coordinator.market[pair.key]
+
+    def levels():
+        return {r['position_id']: r
+                for r in coordinator._algo_positions(pair, md)}
+    own = levels()[first.position_id]['tp']
+
+    coordinator.park_position(first.position_id)
+    coordinator.poll_once()
+    [fresh] = [p for p in coordinator.book.positions(pair.key)
+               if p is not first]
+    assert fresh.side is first.side and fresh.source == ALGO_SOURCE
+    rows = levels()
+    assert rows[first.position_id]['tp'] == own
+    assert 'averaged' not in rows[first.position_id]
+    assert 'averaged' not in rows[fresh.position_id]
+
+    # The CONTROL: unparked, the two are the Algo's trade and its add,
+    # judged together against one averaged set of levels.
+    coordinator.park_position(first.position_id, parked=False)
+    rows = levels()
+    assert rows[first.position_id]['averaged']['fills'] == 2
+    assert rows[first.position_id]['tp'] == rows[fresh.position_id]['tp']

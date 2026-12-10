@@ -2509,8 +2509,12 @@ class Coordinator:
 
         Each fill keeps its own entry; `averaged` carries the average
         entry, the total size and how many fills, for the screen. Manual
-        fills are not touched here."""
-        algo_rows = [r for r in rows if r.get('source') == ALGO_SOURCE]
+        fills are not touched here, and neither is a PARKED position: it
+        is not part of the Algo's trade, keeps its own levels and closes
+        at its own take-profit - averaged in, it would hand the Algo's
+        new trade its levels and take them for its own."""
+        algo_rows = [r for r in rows if r.get('source') == ALGO_SOURCE
+                     and not r.get('parked')]
         for side in ('BUY', 'SELL'):
             group = [r for r in algo_rows if r.get('side') == side]
             if len(group) < 2:
